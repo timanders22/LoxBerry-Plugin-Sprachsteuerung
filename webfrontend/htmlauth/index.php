@@ -2696,7 +2696,7 @@ foreach ($sp_themen as $sp_th => $sp_sch) {
 <!-- ================= Reiter: Dienste ================= -->
 <div class="sm-seite<?= $sp_tab === 'tab-services' ? ' sm-active' : '' ?>" id="tab-services">
 <?php if (!$sp_offen('tab-services')) { ?>
-<div class="sm-hinweis"><?= sp_t('DIENST.ERST_OEFFNEN') ?>
+<div class="sm-hinweis"><?= sp_t('DIENST.ERST_OEFFNEN') ?>&#32;
 <a data-ajax="false" href="index.php?form=services"><?= sp_e(sp_t('DIENST.K_JETZT_LADEN')) ?></a></div>
 <?php } else { ?>
 <h2><?= sp_e(sp_t('DIENST.H_HARDWARE')) ?></h2>
@@ -2809,7 +2809,7 @@ $sp_ct_ohne_docker = in_array($sp_ct_lage, array('fehlt', 'kein_zugriff', 'diens
      * was gerade in einem anderen Reiter eingetippt wurde, war weg. Jetzt
      * laedt das Skript unten nur, solange der Reiter Dienste sichtbar ist
      * (data-neu-laden); ohne Skript bleibt der Link. */ ?>
-<div class="sm-hinweis" id="sp_ct_lauf" data-neu-laden="5"><b><?= sp_e(sp_ct_vorgang_satz($sp_ctv)) ?></b><br><?= sp_e(sp_t('CT.V_NEU_LADEN')) ?>
+<div class="sm-hinweis" id="sp_ct_lauf" data-neu-laden="5"><b><?= sp_e(sp_ct_vorgang_satz($sp_ctv)) ?></b><br><?= sp_e(sp_t('CT.V_NEU_LADEN')) ?>&#32;
 <a data-ajax="false" href="index.php?form=services"><?= sp_e(sp_t('DIENST.K_JETZT_LADEN')) ?></a>
 <noscript><br><?= sp_e(sp_t('UI012.CT_OHNE_SKRIPT')) ?></noscript></div>
 <?php } elseif ($sp_ctv['zustand'] === 'fertig') { ?>
@@ -3832,7 +3832,7 @@ $sp_cmd_zl = (isset($sp_lox['mqtt_dauer']['cmd_zuletzt']) && is_numeric($sp_lox[
 <h2><?= sp_e(sp_t('TEST.H_SELBSTPRUEFUNG')) ?></h2>
 <p class="sm-hilfe"><?= sp_t('TEST.EINLEITUNG') ?></p>
 <?php if (!$sp_offen('tab-test')) { ?>
-<div class="sm-hinweis"><?= sp_t('TEST.ERST_OEFFNEN') ?>
+<div class="sm-hinweis"><?= sp_t('TEST.ERST_OEFFNEN') ?>&#32;
 <a data-ajax="false" href="index.php?form=test"><?= sp_e(sp_t('TEST.K_JETZT_PRUEFEN')) ?></a></div>
 <?php } else { ?>
 <div class="sm-roll">
