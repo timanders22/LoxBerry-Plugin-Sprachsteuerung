@@ -9,7 +9,7 @@
  * WARUM EINE EIGENE DATEI (0.12.0): bis 0.11.15 standen die Regeln nur im
  * Formular (htmlauth/index.php). Eine Sicherung lief an ihnen vorbei - was
  * das Formular abwies (Port 99999, Ruhezeit 25:99, neun Mikrofone, zwei mit
- * demselben Namen), kam ueber "Sicherung einspielen" unbesehen in die
+ * demselben Namen), kam ueber "Einstellungen zurueckspielen" unbesehen in die
  * Konfiguration. Jetzt prueft das Formular feldweise mit
  * sp_wert_pruefen()/sp_satelliten_befunde(), und das Einspielen (in
  * sp_sicherung_lesen()) mit sp_cfg_pruefen() - dieselben Regeln.
@@ -204,6 +204,7 @@ function sp_wert_pruefen($pfad, $wert)
         case 'endpunkt_ein':
         case 'kalender_fragen_ein':     // Gruppe 20 (0.12.8, N4)
         case 'wetter_fragen_ein':       // 0.12.13
+        case 'ms_zert_streng':          // 0.12.27
         case 'musik_ducken':
         case 'musik_steuern':
         case 'docker_neustart':
@@ -458,7 +459,9 @@ function sp_cfg_pruefen(array $cfg)
                      // Gruppe 20 (0.12.8, N4): fehlt er (Sicherung bis 0.12.7), ist das kein Fehler.
                      'kalender_fragen_ein',
                      // 0.12.13: fehlt er (Sicherung bis 0.12.12), ist das kein Fehler.
-                     'wetter_fragen_ein');
+                     'wetter_fragen_ein',
+                     // 0.12.27: fehlt er (Sicherung bis 0.12.26), ist das kein Fehler.
+                     'ms_zert_streng');
     foreach ($einfach as $k) {
         if (!array_key_exists($k, $cfg)) { continue; }
         $t = sp_wert_pruefen($k, $cfg[$k]);

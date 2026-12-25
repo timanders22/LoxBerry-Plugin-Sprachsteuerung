@@ -1,6 +1,6 @@
 # LoxBerry-Plugin: Sprachsteuerung lokal
 
-Version 0.12.26
+Version 0.12.27
 
 Eine **vollständig lokale Sprachsteuerung für Loxone**. Mikrofone verschiedener
 Hersteller, Spracherkennung, Deutung und gesprochene Antwort — alles auf dem
@@ -12,6 +12,18 @@ LoxBerry. Kein Konto, kein Anbieter, kein Home Assistant, kein Node-RED.
 > daraus machen, entscheidet sich erst bei Ihnen.
 
 ---
+
+## Neu in 0.12.27
+
+- **Berichtigt – Einstellungen zurückspielen mit Wyoming-Mikrofonen:** Eine Sicherung mit einem Mikrofon der Bauart Wyoming wurde als unvollständig abgewiesen, weil ein Schlüssel verlangt wurde, den nur ESPHome-Mikrofone haben. Sie wird jetzt angenommen; bei ESPHome bleibt der Schlüssel Pflicht.
+- Die beiden Knöpfe im Reiter *Sätze* heißen jetzt „Einstellungen sichern“ und „Einstellungen zurückspielen“ wie in den übrigen Plugins; sie tun dasselbe wie bisher.
+- **Reiter „Schaubild“:** Er zeigt den Weg der letzten acht Sätze als Karten – gehört, verstanden, Ziel, Ergebnis, Antwort –, die letzten 24 Stunden je Mikrofon als Zeitleiste und den Zustand von Dienst, Ansagen und Mikrofonen. Alles kommt aus dem vorhandenen Verlauf; es wird nichts zusätzlich gespeichert oder abgefragt. Die Ansagen lassen sich dort stilllegen; ab Werk ist nur das Ansehen und Probieren an, gesendet wird erst mit dem Haken im Reiter.
+- **Berichtigt – vorgemerkte Befehle:** Lässt sich ein fälliger vorgemerkter Befehl nicht aus dem Ordner entfernen, wird er nicht mehr ausgeführt, sondern im Protokoll gemeldet. Bisher wäre er immer wieder ausgeführt worden.
+- Das Entfernungsskript und das Dienstskript erkennen das LoxBerry-Verzeichnis nur noch an, wenn darin `config/system/general.json` liegt.
+- **Neu – Zertifikat des Miniservers:** Für Adressen mit `ms://` und für den Loxone-Import prüft das Plugin jetzt das Zertifikat des Miniservers, wenn LoxBerry ihn mit https führt: anerkannte Stelle und Loxone-Name des Miniservers. Lässt es sich nicht prüfen, verbindet das Plugin wie bisher und meldet es im Protokoll und im Reiter *Test*. Wer das nicht will, setzt unter *Einstellungen* den Haken „Nur mit geprüftem Zertifikat mit dem Miniserver verbinden“ (ab Werk aus); dann verbindet das Plugin in diesem Fall nicht.
+- Beschriftungen sind mit ihrem Eingabefeld verbunden: Ein Klick auf den Text setzt den Cursor in das Feld, und ein Vorleseprogramm nennt es.
+- Kommt ein Eingabewert als Liste statt als Text, antwortet das Plugin mit „400“ und einer Erklärung statt mit einer PHP-Meldung.
+- Reiter *Test*: Ist ein Eintrag der Sprachausgabe ungültig, nennt die Prüfzeile ihn samt Grund. Bisher stand dort nur, dass die Ansage aus ist.
 
 ## Neu in 0.12.26
 
@@ -1514,10 +1526,7 @@ Länge des Textes), in der Sicherung oder in einer Benachrichtigung.
                               Sicherung), sprachausgabe.php (gemeinsame
                               Sprachausgabe)
 
-Die beiden Sprachdateien werden **erzeugt**, nicht von Hand gepflegt:
-`Werkzeuge/sp_sprache_erzeugen.py` hält jeden Text einmal, deutsch und englisch
-nebeneinander, und schreibt beide Dateien. Bei 1017 Schlüsseln je Sprache laufen
-zwei handgepflegte Dateien sonst auseinander.
+Beide Sprachdateien werden direkt gepflegt; jeder Schlüssel steht in beiden.
 
 Im venv liegen zwei Pakete: **`wyoming`** (Pflicht — das offizielle Paket,
 nicht nachgebaut) und `aioesphomeapi` (freiwillig, nur für ESPHome-Mikrofone).

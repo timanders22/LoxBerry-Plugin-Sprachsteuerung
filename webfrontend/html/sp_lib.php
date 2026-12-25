@@ -33,10 +33,12 @@ require_once __DIR__ . '/meldung.php';     // Statusmeldungen an SignalBot (seit
  * Abschrift weist einen direkten Aufruf ueber den Webserver mit 403 ab. Die Beschreibung dieser Linie steht in
  * sp_sicherung_beschreibung(). */
 require_once __DIR__ . '/sicherung.php';
+require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.12.25, Regeln/07)
+require_once __DIR__ . '/ms_tls.php';
 
 /* 0.12.0 (I2): die gemeinsame Feldpruefung der Oberflaeche - dieselben Regeln
- * wie das Formular, damit "Sicherung einspielen" nichts annimmt, was das
+ * wie das Formular, damit "Einstellungen zurueckspielen" nichts annimmt, was das
  * Formular abweisen wuerde. Die Datei gehoert der Oberflaeche; fehlt sie
  * (aeltere Abschrift, Pruefstand), prueft sp_sicherung_beschreibung() nur
  * Token, Sprechtoken und Mikrofon-Schluessel. */
@@ -499,7 +501,7 @@ function sp_config_vorgaben()
      * Vorgaben der gemeinsamen Sprachausgabe fuer den tts-Block und den
      * wenigen Schluesseln, die diese Datei ohne isset() liest. */
     $vor += array('aktionstoken' => '', 'miniserver_url' => '', 'antwortweg' => 'beide',
-                  'mqtt_topic' => 'sprachsteuerung', 'satelliten' => array());
+                  'mqtt_topic' => 'sprachsteuerung', 'satelliten' => array(), 'schaubild' => schaubild_vorgaben());
     if (!isset($vor['tts']) || !is_array($vor['tts'])) {
         $vor['tts'] = ansage_vorgaben('aus') + array('stimme' => '', 'cc_praefix' => 'chromecast4lox',
                                                      'cc_ziel' => 'alle');
@@ -659,12 +661,12 @@ function sp_config($erzeugen = true)
     /* Gruppe 11 (0.12.7): die vier Haken der Umstellung nur als 0 oder 1 - wie SCHALTER_0_1 im Dienst. Ein Text wie
      * "nein" oder eine Liste ist AUS, nicht "irgendwie wahr". */
     // Gruppe 20 (0.12.8): dazu kalender_fragen_ein (Kalenderfragen, ab Werk aus); 0.12.13 wetter_fragen_ein.
-    /* 0.12.25 (Entscheidung des Hausherrn 24.11.2026, Folgepunkt zu Punkt 17): ALLE zehn Schalter wie SCHALTER_0_1 im
+    /* 0.12.25 (Entscheidung des Hausherrn 24.11.2026, Folgepunkt zu Punkt 17): ALLE Schalter wie SCHALTER_0_1 im
      * Dienst und mit derselben Regel (sp_ein() = _ein()). Bis hier blieben mqtt_dauer_ein, musik_ducken, musik_steuern
      * und docker_neustart roh, und die sechs anderen nahmen nur 1, true und "1". Geprueft mit sp_normform_pruefen.py. */
     foreach (array('mqtt_dauer_ein', 'musik_ducken', 'musik_steuern', 'docker_neustart',
                    'befehle_mqtt_ein', 'befehle_mqtt_steuern', 'befehle_cmd_ein', 'endpunkt_ein',
-                   'kalender_fragen_ein', 'wetter_fragen_ein') as $sp_h) {
+                   'kalender_fragen_ein', 'wetter_fragen_ein', 'ms_zert_streng') as $sp_h) {
         $cfg[$sp_h] = sp_ein(isset($cfg[$sp_h]) ? $cfg[$sp_h] : 0) ? 1 : 0;
     }
     if (!in_array($cfg['antwortweg'], sp_auswahl('antwortweg') ?: array('satellit', 'loxone', 'beide'), true)) {
@@ -3050,7 +3052,8 @@ function sp_sicherung_spaet_schluessel()
                  'befehle_mqtt_ein', 'befehle_mqtt_steuern', 'befehle_cmd_ein', 'endpunkt_ein',               // 0.12.7
                  'kalender_fragen_ein',                                                                       // 0.12.8
                  'wetter_fragen_ein',                                                                         // 0.12.13
-                 'aktionstoken', 'miniserver_url');                                                           // 0.12.17
+                 'aktionstoken', 'miniserver_url',                                                            // 0.12.17
+                 'ms_zert_streng');                                                                           // 0.12.27
 }
 
 /** Dasselbe im Block tts (gemessen wie oben): die uebrigen acht Felder (mode, ip, port, zones, volume, lang,
@@ -3226,6 +3229,7 @@ function sp_sicherung_beschreibung()
         'satelliten' => sicherung_liste(array('name', 'art', 'host', 'port', 'raum', 'zone', 'schluessel', 'ausgabe',
                                               'passwort')),
         'meldung' => meld_sicherung_knoten(sp_meld_anlaesse(), sp_meld_k()),     // 0.12.25: Meldungen an SignalBot
+        'schaubild' => schaubild_sicherung_knoten(array('t' => 'sp_t')),
     );
     foreach (sp_sicherung_spaet_schluessel() as $s) {
         if (!isset($schluessel[$s])) { $schluessel[$s] = array('art' => 'wert'); }
@@ -3338,7 +3342,7 @@ function sp_sicherung_tts_pruefen($w, $k = 'tts', $neu = null, $roh = null)
 /** Rueckruf 'quer' ($daten: die Datei nach dem Auspacken, vor Regel 2 und 3): ohne lesbare Vorgaben weist das
  *  Zurueckspielen ab (fail closed, wie bis 0.12.17); eine aeltere Sicherung muss Sicherungsfassung 1 oder 2 nennen;
  *  die Satzdatei ist Pflicht; eine Sicherung ab 0.12.17 (Sicherungsfassung 2) und jede mit Kennzeichen traegt
- *  Aktionstoken, Miniserver-Adresse und je Mikrofon den Schluessel - fehlt einer, ist sie unvollstaendig (sonst
+ *  Aktionstoken, Miniserver-Adresse und je ESPHome-Mikrofon den Schluessel - fehlt einer, ist sie unvollstaendig (sonst
  *  fiele der Wert still auf den geltenden zurueck). Namen, nie Werte. */
 function sp_sicherung_quer($neu, $r, $daten)
 {
@@ -3366,6 +3370,7 @@ function sp_sicherung_quer($neu, $r, $daten)
         if (isset($daten['satelliten']) && is_array($daten['satelliten'])) {
             foreach ($daten['satelliten'] as $i => $s) {
                 if (!is_array($s) || array_key_exists('schluessel', $s)) { continue; }   // kein Eintrag: sp_cfg_pruefen()
+                if (!isset($s['art']) || $s['art'] !== 'esphome') { continue; }   // nur ESPHome hat einen Schluessel
                 $n = 'satelliten[' . (is_int($i) ? $i + 1 : '?') . '].schluessel';
                 $q[] = array($n, sp_e(sprintf(sp_t('LIB012.SICH_ZUGANG_FEHLT'), $n)));
             }
@@ -3440,7 +3445,7 @@ function sp_sicherung_hinweise($roh, $neu, $jetzt)
     return $h;
 }
 
-/** Die Sicherung als Feld (Knopf "Sicherung herunterladen"): Kopf und Einstellungen baut das Modul, dazu die
+/** Die Sicherung als Feld (Knopf "Einstellungen sichern"): Kopf und Einstellungen baut das Modul, dazu die
  *  Satzdatei. Wuerde das eigene Zurueckspielen sie abweisen, traegt sie _warnung mit den Namen (Modul, wie bis
  *  0.12.17 X-3), ebenso bei einem gespeicherten Google-Wert, den das Zurueckspielen abweist ('warnung'). */
 function sp_sicherung_bauen()
@@ -3450,7 +3455,7 @@ function sp_sicherung_bauen()
 
 /**
  * X-3: Wuerde die EIGENE Sicherung beim Zurueckspielen abgewiesen? Seit 0.12.18 ueber das Modul: die Datei, die
- * "Sicherung herunterladen" liefert, gegen dieselbe Pruefung wie das Zurueckspielen (sicherung_selbstpruefung(),
+ * "Einstellungen sichern" liefert, gegen dieselbe Pruefung wie das Zurueckspielen (sicherung_selbstpruefung(),
  * schreibt nichts). Rueckgabe: die Namen der beanstandeten Werte (nie die Werte), leer = wuerde angenommen.
  */
 function sp_rueckspiel_altwerte()
@@ -6345,7 +6350,7 @@ function sp_lox_struktur_holen($host, $benutzer = '', $kennwort = '')
     } elseif (preg_match('#^\s*(?:ms:(?://)?)?([0-9]{1,3})\s*\z#i', (string) $host, $t)) {
         $msnr = (int) $t[1];
     }
-    $verify_aus = false;
+    $lb_ms = false;
     if ($msnr > 0) {
         $alle = sp_lb_miniserver_roh();
         if (!isset($alle[$msnr])) {
@@ -6357,13 +6362,7 @@ function sp_lox_struktur_holen($host, $benutzer = '', $kennwort = '')
         $kennwort = $ms['kennwort'];
         $schema = $ms['https'] ? 'https' : 'http';
         $port = $ms['https'] ? $ms['porthttps'] : $ms['port'];
-        /* Das Zertifikat eines Miniservers laesst sich in aller Regel nicht
-         * pruefen: es ist auf den Namen bei Loxone (dyndns.loxonecloud.com
-         * bzw. die Seriennummer) ausgestellt, nicht auf die IP im Heimnetz,
-         * mit der LoxBerry ihn anspricht. Die Pruefung wird deshalb NUR fuer
-         * die IP des in LoxBerry eingetragenen Miniservers abgeschaltet - eine
-         * Adresse, die der Anwender dort selbst hinterlegt hat. */
-        $verify_aus = true;
+        $lb_ms = true;
     } else {
         $host = trim((string) $host);
         if ($host === '' || !preg_match('/^[A-Za-z0-9][A-Za-z0-9\.\-:_]{0,80}$/', $host)) {
@@ -6372,9 +6371,9 @@ function sp_lox_struktur_holen($host, $benutzer = '', $kennwort = '')
         $schema = 'http';
         $port = 0;
         // Steht dieselbe Adresse als Miniserver in LoxBerry, gilt dasselbe
-        // wie oben (eingetragene IP, Zertifikat nicht pruefbar).
+        // wie oben: das Zertifikat prueft ms_tls.php.
         foreach (sp_lb_miniserver_roh() as $m) {
-            if (strcasecmp($m['ip'], preg_replace('/:\d+\z/', '', $host)) === 0) { $verify_aus = true; }
+            if (strcasecmp($m['ip'], preg_replace('/:\d+\z/', '', $host)) === 0) { $lb_ms = true; }
         }
     }
     $ziel_host = preg_replace('/:\d+\z/', '', $host);
@@ -6388,10 +6387,19 @@ function sp_lox_struktur_holen($host, $benutzer = '', $kennwort = '')
         // Adresse landet im Protokoll des Webservers, ein Kopf nicht.
         $kopf[] = 'Authorization: Basic ' . base64_encode($benutzer . ':' . $kennwort);
     }
-    $ssl = $verify_aus ? array('verify_peer' => false, 'verify_peer_name' => false, 'allow_self_signed' => true)
-                       : array();
-    $opt = array('kopf' => $kopf, 'zeit' => 15, 'max' => 16 * 1048576, 'ssl' => $ssl);
-    $a = sp_http_holen($url, $opt);
+    $opt = array('kopf' => $kopf, 'zeit' => 15, 'max' => 16 * 1048576);
+    $hole = function ($url) use ($opt, $lb_ms) {
+        if (!$lb_ms) { return sp_http_holen($url, $opt); }
+        $cfg = sp_config(false);
+        $streng = !empty($cfg['ms_zert_streng']);
+        $weg = mstls_weg($url, $streng);
+        $satz = mstls_satz($weg['stand'], $streng);
+        if ($satz !== '') { sp_log('Loxone-Import: ' . $satz); }
+        return $weg['fehler'] !== ''
+            ? array('code' => 0, 'kopf' => array(), 'rumpf' => '', 'fehler' => $weg['fehler'])
+            : sp_http_holen($url, $opt + array('ssl' => $weg['ssl']));
+    };
+    $a = $hole($url);
     /* Eine Weiterleitung wird EINMAL verfolgt - und nur von http nach https
      * auf DENSELBEN Rechner (Miniserver mit "nur https"). Jede andere ginge
      * mit dem Authorization-Kopf an ein Ziel, das die Gegenstelle bestimmt;
@@ -6404,13 +6412,16 @@ function sp_lox_struktur_holen($host, $benutzer = '', $kennwort = '')
             && strcasecmp(trim($teile['host'], '[]'), trim($ziel_host, '[]')) === 0) {
             $url = 'https://' . $teile['host'] . (isset($teile['port']) ? ':' . (int) $teile['port'] : '')
                  . '/data/LoxAPP3.json';
-            $a = sp_http_holen($url, $opt);
+            $a = $hole($url);
         } else {
             return array(0, sprintf(sp_t('LIB012.LOX_WEITERLEITUNG'), $a['code']), array());
         }
     }
     $roh = $a['rumpf'];
     $code = $a['code'];
+    if ($code === 0 && $a['fehler'] === 'streng') {
+        return array(0, sp_e(sp_t('MSTLS.E_STRENG')), array());
+    }
     if ($code === 0) {
         return array(0, sprintf(sp_t('LOXIMP.FEHLER_STUMM'), sp_e($ziel_host)), array());
     }

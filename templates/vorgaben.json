@@ -57,11 +57,13 @@
     "endpunkt_ein": 0,
     "kalender_fragen_ein": 0,
     "wetter_fragen_ein": 0,
+    "ms_zert_streng": 0,
 
     "miniserver_url": "",
     "aktionstoken": "",
     "wartezeit": 10,
     "verlauf_zeilen": 50,
+    "schaubild": {"takt": 10, "steuern": 0},
 
     "ruhe": { "ein": 0, "von": "22:00", "bis": "07:00" },
 
@@ -193,6 +195,12 @@
     "  wetter_fragen_ein     Wetterfragen (Wie warm ist es draussen?) aus haus/wetter/*",
     "                        von Weatherdata, ersatzweise weatherdata/*; dieselbe",
     "                        Leseverbindung wie die Kalenderfragen; fehlt der Schluessel: 0"
+  ],
+
+  "_hinweis_0_12_27": [
+    "Seit 0.12.27, ab Werk aus (0):",
+    "  ms_zert_streng        ms://-Adressen und Loxone-Import: nur verbinden, wenn das",
+    "                        Zertifikat des Miniservers geprueft ist"
   ],
 
   "retain": {

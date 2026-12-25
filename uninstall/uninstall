@@ -128,10 +128,10 @@ sp_wurzel_suchen() {
     done
     return 1
 }
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     BASE=$(sp_wurzel_suchen)
 fi
-if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ]; then
+if [ -z "$BASE" ] || [ ! -d "$BASE/config/plugins" ] || [ ! -f "$BASE/config/system/general.json" ]; then
     echo "<WARNING> Es wurde kein LoxBerry-Wurzelverzeichnis gefunden - nichts beendet, nichts entfernt."
     echo "<WARNING> Liegen bleiben koennen config/plugins/$PFOLDER.backup.* mit Miniserver-Zugangsdaten."
     exit 1

@@ -14,6 +14,13 @@
  * Miniserver spricht mit webfrontend/html/index.php.
  */
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('lox_ziel' => 1, 'm_a_alexa' => 1, 'm_a_cc' => 1, 'm_a_google' => 1, 'm_a_sonos' => 1, 'm_alt' => 1,
+    'm_art' => 1, 'm_host' => 1, 'm_name' => 1, 'm_port' => 1, 'm_raum' => 1, 'm_schluessel' => 1, 'm_schluessel_loeschen' => 1,
+    'm_zone' => 1, 'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1,
+    'tts_ziel_sprache' => 1, 'tts_ziel_wo' => 1, 'z_alias' => 1, 'z_alt' => 1, 'z_bestaetigen' => 1, 'z_einheit' => 1,
+    'z_key' => 1, 'z_lesen' => 1, 'z_loeschen' => 1, 'z_max' => 1, 'z_min' => 1, 'z_name' => 1, 'z_schritt' => 1, 'z_thema' => 1,
+    'z_url' => 1));
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 
 /* Welche Lage gilt, entscheidet der eigene Ablageort, nicht die Reihenfolge
@@ -59,8 +66,8 @@ if ($sp_p['home'] !== '' && is_file($sp_p['home'] . '/libs/phplib/loxberry_syste
  * in der Reiterleiste und in den Flaechen-ids. Wer einen Reiter ergaenzt und
  * eine davon vergisst, bekommt keinen Fehler, sondern eine Seite, die nach
  * jedem Absenden auf Einstellungen zurueckspringt. */
-$sp_reiter_ids = array('settings', 'mqtt', 'services', 'mics', 'sentences', 'loxone', 'test', 'log');
-$sp_muster = '/^tab-(' . implode('|', $sp_reiter_ids) . ')$/';
+$sp_reiter_ids = array('settings', 'schaubild', 'mqtt', 'services', 'mics', 'sentences', 'loxone', 'test', 'log');
+$sp_muster = '/^tab-(' . implode('|', $sp_reiter_ids) . ')\z/';
 
 /* ================= Skalare Parameter (F14, 0.12.0) =================
  *
@@ -297,7 +304,7 @@ function sp_eingabe_felder($formular)
                            // Gruppe 20 (0.12.8): SonoX
                            'tts_sonox_raum', 'tts_sonox_laut', 'tts_sonox_sprache'),
         'ansagen' => array('tts_template', 'ruhe_ein', 'ruhe_von', 'ruhe_bis', 'ansage_abstand_s',
-                           'ansage_je_tag', 'miniserver_url_loeschen', 'wakeword', 'wakeword_frei',
+                           'ansage_je_tag', 'miniserver_url_loeschen', 'ms_zert_streng', 'wakeword', 'wakeword_frei',
                            'sprache', 'wartezeit', 'verlauf_zeilen'),
         'mqtt'    => array('mqtt_ein', 'mqtt_topic', 'herzschlag_s', 'mqtt_dauer_ein', 'kalender_fragen_ein', 'wetter_fragen_ein',
                            // 0.12.15 (Bestandspruefung 09.11.2026): der Handler mqtt_save liest auch die drei Befehle-Haken
@@ -436,6 +443,20 @@ function sp_x2_zeilenhaken($feld, $idx, $gespeichert)
     if (!sp_x2_aktiv($feld)) { return (bool) $gespeichert; }
     $e = sp_eingaben();
     return isset($e['werte'][$feld][(string) (int) $idx]);
+}
+
+/* ================= Schaubild ================= */
+$sp_schau = require __DIR__ . '/schaubild_linie.php';
+function sp_schaubild_felder()
+{
+    return '<input data-role="none" type="hidden" name="fmt" value="' . sp_e(sp_formtoken()) . '"><input data-role="none" type="hidden" name="activetab" value="tab-schaubild"><input data-role="none" type="hidden" name="sp_schaubild" value="1">';
+}
+if ((isset($_SERVER['REQUEST_METHOD']) ? $_SERVER['REQUEST_METHOD'] : '') !== 'POST') {
+    schaubild_abruf($sp_schau, sp_schaubild_felder());
+} elseif ($sp_post && isset($_POST['sp_schaubild'])) {
+    list($sp_sok, $sp_ssatz) = schaubild_absenden($sp_schau, $_POST);
+    if ($sp_sok) { $sp_meldungen[] = sp_e($sp_ssatz); } else { $sp_fehler[] = sp_e($sp_ssatz); }
+    $sp_tab = 'tab-schaubild';
 }
 
 /* Beim GET: das Ergebnis der vorigen Anfrage. */
@@ -869,6 +890,9 @@ if ($sp_post && isset($_POST['speichern']) && !isset($_POST['probe_stimme']) && 
         if ($sp_regel('miniserver_url', $sp_url, 'miniserver_url')) {
             $sp_cfg['miniserver_url'] = $sp_url;
         }
+    }
+    if ($sp_formular === 'ansagen') {
+        $sp_cfg['ms_zert_streng'] = isset($_POST['ms_zert_streng']) ? 1 : 0;
     }
     /* Beide Haken stehen im Formular 'dienste'. Ohne diese Bedingung
      * haette jedes Speichern aus dem anderen Formular sie genullt -
@@ -1942,7 +1966,14 @@ if ($sp_rahmen) {
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; white-space: pre-wrap; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
-.sm-knopfreihe form { margin: 0; display: flex; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -2056,7 +2087,7 @@ sp_lade_melden($sp_lade); ?>
 
 <?php
 $sp_beschriftung = array(
-    'settings'  => 'REITER.EINSTELLUNGEN', 'mqtt' => 'REITER.MQTT',
+    'settings'  => 'REITER.EINSTELLUNGEN', 'mqtt' => 'REITER.MQTT', 'schaubild' => 'SCHAUBILD.REITER',
     'services'  => 'REITER.DIENSTE',
     'mics'      => 'REITER.MIKROFONE',     'sentences' => 'REITER.SAETZE',
     'loxone'    => 'REITER.LOXONE',        'test'      => 'REITER.TEST',
@@ -2443,6 +2474,13 @@ if (in_array('sonox', sp_tts_modi(), true)) { ?>
   </label>
 </div>
 <div class="sm-feld">
+  <label style="display:inline-flex;align-items:center;gap:8px;">
+    <input data-role="none" type="checkbox" name="ms_zert_streng" value="1"<?= sp_x2_haken('ms_zert_streng', !empty($sp_cfg['ms_zert_streng'])) ? ' checked' : '' ?>>
+    <?= sp_e(sp_t('EINST.L_ZERT')) ?>
+  </label>
+  <div class="sm-hilfe"><?= sp_e(sp_t('EINST.H_ZERT')) ?> <?= sp_e(sp_t('MSTLS.HINWEIS')) ?></div>
+</div>
+<div class="sm-feld">
   <label for="wakeword"><?= sp_e(sp_t('EINST.L_WAKEWORD')) ?></label>
   <select data-role="none" id="wakeword" name="wakeword"<?= sp_x2_mark('wakeword') ?>>
 <?php
@@ -2497,6 +2535,11 @@ if (!in_array($sp_spr_ist, sp_pruef_sprachen(), true) && !sp_x2_aktiv('sprache')
 </div>
 
 <!-- ================= Reiter: MQTT ================= -->
+<div class="sm-seite<?= $sp_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<h2><?= sp_e(sp_t('SCHAUBILD.REITER')) ?></h2>
+<?= schaubild_reiter_html($sp_schau, sp_schaubild_felder()) ?>
+</div>
+
 <div class="sm-seite<?= $sp_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" id="tab-mqtt">
 <h2>MQTT</h2>
 <div class="sm-hinweis"><?= sp_t('MQTT.EINLEITUNG') ?></div>
@@ -3838,7 +3881,9 @@ $sp_cmd_zl = (isset($sp_lox['mqtt_dauer']['cmd_zuletzt']) && is_numeric($sp_lox[
 <div class="sm-roll">
 <table class="sm-tbl">
 <tr><th style="width:36px;">&nbsp;</th><th><?= sp_e(sp_t('TEST.T_FRAGE')) ?></th><th><?= sp_e(sp_t('TEST.T_BEFUND')) ?></th></tr>
-<?php foreach (sp_pruefungen() as $sp_z) { ?>
+<?php
+list($sp_sbok, $sp_sbsatz) = schaubild_pruefzeile($sp_schau);
+foreach (array_merge(sp_pruefungen(), array(sp_pruefzeile($sp_sbok ? 1 : 0, sp_e(sp_t('SCHAUBILD.PRUEFUNG')), sp_e($sp_sbsatz)))) as $sp_z) { ?>
 <tr><td style="text-align:center;"><?php
     if ($sp_z['stand'] === 1) { echo '<span class="sm-an">&#10004;</span>'; }
     elseif ($sp_z['stand'] === 0) { echo '<span class="sm-aus">&#10008;</span>'; }
@@ -4193,6 +4238,7 @@ if (class_exists('LBWeb', false) && method_exists('LBWeb', 'loglist_html')) {
 	}
 })();
 </script>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 if ($sp_rahmen) {
     LBWeb::lbfooter();

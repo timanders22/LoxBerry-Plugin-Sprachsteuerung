@@ -72,7 +72,7 @@ SELF=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)          # <home>/bin/plugi
 # S10 (0.12.7): dazu webfrontend - derselbe Wurzelbegriff wie im Dienst und in sp_lib.php. Ohne den Ordner
 # brach bis 0.12.6 erst der Dienst ab ("kein LoxBerry-Wurzelverzeichnis"); jetzt sagt es dienst.sh selbst.
 sp_wurzel_taugt() {          # $1 Kandidat
-    [ -n "$1" ] && [ -d "$1/config/plugins" ] && [ -d "$1/data/plugins" ] && [ -d "$1/webfrontend" ]
+    [ -n "$1" ] && [ -d "$1/config/plugins" ] && [ -d "$1/data/plugins" ] && [ -f "$1/config/system/general.json" ] && [ -d "$1/webfrontend" ]
 }
 sp_wurzel_suchen() {
     sp_v="$SELF"

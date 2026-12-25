@@ -313,8 +313,11 @@ if ($sp_aktion === 'diag') {
 /* Seit 0.12.7 (Gruppe 11, Entwurf 3.4) in sp_steuern() (sp_lib.php): laeuft der Dienst?, ruhe mit wert=0|1, ist ein
  * Text da?, dann die Warteschlange des Dienstes - EINE Logik fuer diesen Endpunkt und die Befehlsbruecke. Ausgabe und
  * HTTP-Code byte-gleich wie bis 0.12.6 (Pruefstand: je Fall Vorher/Nachher gleich). DER ENDPUNKT SCHREIBT WEITER
- * NICHTS - auch "ruhe" geht ueber die Warteschlange, der Dienst schreibt ruhe.json. */
+ * NICHTS ausser der Zeile fuer das Schaubild (Aktion und Ergebnis, nie der Text) - auch "ruhe" geht ueber die Warteschlange, der Dienst schreibt ruhe.json. */
 $sp_r = sp_steuern($sp_aktion, $sp_par, 'endpunkt', null, $sp_ein);
+if (in_array($sp_aktion, array('satz', 'sprechen', 'ruhe'), true)) {
+    schaubild_band_merken('http', $sp_aktion, $sp_aktion === 'ruhe' ? $sp_par('wert') : '', $sp_r['code'] !== 0, $sp_r['grund']);
+}
 if ($sp_r['http'] !== 200) {
     http_response_code($sp_r['http']);
 }

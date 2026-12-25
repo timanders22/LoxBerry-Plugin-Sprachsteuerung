@@ -283,6 +283,7 @@ ORDNER_TIMER = PDATA / "timer"
 DATEI_LOG = PLOG / "sprachsteuerung.log"
 
 sys.path.insert(0, str(SELF))
+import ms_tls   # noqa: E402
 try:
     from verstehen import Verstehen, einebnen, ziel_thema   # noqa: E402
     from verstehen import EINGEBAUT_VORGABE                 # noqa: E402
@@ -342,7 +343,7 @@ TTS_VORLAGE_MS4H = "http://{ip}:{port}/tts?text={text}&zone={zones}&vol={vol}"
 # 0.12.13: wetter_fragen_ein - Wetterfragen aus haus/wetter/* bzw. weatherdata/* (dieselbe Leseverbindung).
 SCHALTER_0_1 = ("mqtt_dauer_ein", "musik_ducken", "musik_steuern", "docker_neustart",
                 "befehle_mqtt_ein", "befehle_mqtt_steuern", "befehle_cmd_ein", "endpunkt_ein",
-                "kalender_fragen_ein", "wetter_fragen_ein")
+                "kalender_fragen_ein", "wetter_fragen_ein", "ms_zert_streng")
 
 _LAUF = True
 _LOG = logging.getLogger("sprachsteuerung")
@@ -2623,7 +2624,7 @@ def miniserver_adresse(url: str, ersatz: dict) -> dict:
     """Adresse fertig machen: Platzhalter, Zugangsdaten, ms://.
 
     Rueckgabe {'fehler': ...} oder {'url': ohne Zugangsdaten, 'auth': Kopfzeile
-    oder '', 'unsicher': bool}. Die Fehlertexte nennen NIE Adresse oder
+    oder '', 'ms_tls': (Host, Port) oder None}. Die Fehlertexte nennen NIE Adresse oder
     Kennwort - sie gehen in Protokoll, Verlauf und Benachrichtigung.
     """
     voll = str(url or "").strip()
@@ -2634,7 +2635,7 @@ def miniserver_adresse(url: str, ersatz: dict) -> dict:
         voll = voll.replace("{" + schluessel + "}",
                             urllib.parse.quote(str(wert if wert is not None else ""), safe=""))
     user = kennwort = None
-    unsicher = False
+    ueber_ms = None
     if voll.lower().startswith("ms://"):
         # ms://<nr>/<pfad>: Zugang, IP, Port und https aus der
         # LoxBerry-Konfiguration - so steht kein Kennwort in der Satzdatei.
@@ -2647,11 +2648,11 @@ def miniserver_adresse(url: str, ersatz: dict) -> dict:
         host = "[%s]" % ms["host"] if ":" in ms["host"] else ms["host"]
         voll = "%s://%s:%d/%s" % (ms["schema"], host, ms["port"], pfad)
         user, kennwort = ms["user"], ms["pass"]
-        # Ein Miniserver traegt ein Zertifikat auf seinen Cloud-DNS-Namen,
-        # nicht auf die IP aus der LoxBerry-Konfiguration - geprueft wuerde
-        # jede https-Verbindung scheitern. Nur fuer DIESEN Weg, nicht fuer
-        # eine von Hand eingetragene https-Adresse.
-        unsicher = ms["schema"] == "https"
+        # Das Zertifikat lautet auf den Loxone-Namen, nicht auf die IP -
+        # ms_tls prueft es dagegen. Nur fuer DIESEN Weg, nicht fuer eine von
+        # Hand eingetragene https-Adresse.
+        if ms["schema"] == "https":
+            ueber_ms = (ms["host"], ms["port"])
     try:
         teile = urllib.parse.urlsplit(voll)
         if teile.scheme.lower() not in ("http", "https") or not teile.hostname:
@@ -2674,7 +2675,7 @@ def miniserver_adresse(url: str, ersatz: dict) -> dict:
     if user is not None and (user or kennwort):
         auth = "Basic " + base64.b64encode(("%s:%s" % (user, kennwort or ""))
                                            .encode("utf-8")).decode("ascii")
-    return {"url": sauber, "auth": auth, "unsicher": unsicher}
+    return {"url": sauber, "auth": auth, "ms_tls": ueber_ms}
 
 
 def _ms_fehlertext(err) -> str:
@@ -2683,6 +2684,8 @@ def _ms_fehlertext(err) -> str:
     die IP oder gleich die ganze Adresse."""
     if not isinstance(err, Exception):
         return "Verbindungsfehler"
+    if isinstance(err, ms_tls.ZertifikatFehler):
+        return err.satz.rstrip(".")
     if isinstance(err, ssl.SSLError) or "certificate" in str(err).lower():
         return "die TLS-Verbindung wurde abgelehnt (Zertifikat oder Protokoll)"
     satz = fehlertext(err)
@@ -2718,11 +2721,9 @@ def miniserver_rufen(url: str, ersatz: dict) -> dict:
             kopf["Authorization"] = adr["auth"]
         anfrage = urllib.request.Request(adr["url"], headers=kopf)
         weg = [urllib.request.ProxyHandler({}), _KeineUmleitung()]
-        if adr["unsicher"]:
-            kontext = ssl.create_default_context()
-            kontext.check_hostname = False
-            kontext.verify_mode = ssl.CERT_NONE
-            weg.append(urllib.request.HTTPSHandler(context=kontext))
+        if adr["ms_tls"]:
+            weg.append(urllib.request.HTTPSHandler(context=ms_tls.kontext(
+                *adr["ms_tls"], streng=bool(config().get("ms_zert_streng")), log=_LOG)))
         with urllib.request.build_opener(*weg).open(anfrage, timeout=8) as antwort:
             # 4096 statt 200 Byte: die Loxone-Antwort passt sonst nicht immer
             # hinein, und ein abgeschnittenes JSON ist keins.
@@ -6719,8 +6720,12 @@ def timer_faellig(cfg: dict, erinnerungen: list | None = None) -> int:
             continue
         try:
             datei.unlink()
-        except OSError:
-            pass
+        except OSError as err:
+            melde_gebremst("timer_entnehmen",
+                           f"Der vorgemerkte Befehl {datei.stem} liess sich nicht entfernen "
+                           f"({err}) und wird nicht ausgefuehrt. Rechte auf {ORDNER_TIMER} "
+                           f"pruefen.", 300)
+            continue
         erkannt = d.get("erkannt") or {}
         if not isinstance(erkannt, dict):
             continue
@@ -8996,7 +9001,7 @@ async def befehl_bearbeiten(cfg: dict, holen_v, b: dict) -> tuple:
         still = 1 if int(b.get("wert") or 0) else 0
         await im_faden(json_schreiben, DATEI_RUHE, {"still": still, "ts": int(time.time())})
         _LOG.info("Ansagen %s (%s).", "stillgelegt" if still else "wieder freigegeben",
-                  "ueber MQTT" if str(b.get("quelle") or "") == "mqtt" else "ueber den Endpunkt")
+                  {"mqtt": "ueber MQTT", "web": "ueber den Reiter Schaubild"}.get(str(b.get("quelle") or ""), "ueber den Endpunkt"))
         return (1, "Ansagen sind jetzt stillgelegt." if still
                 else "Ansagen sind wieder freigegeben.", None)
     if aktion == "dienste":
@@ -9545,6 +9550,10 @@ def selbsttest() -> int:
             else:
                 zeilen.append(f"[INFO] Paket {paket} fehlt - nur ESPHome-Mikrofone "
                               "betroffen, Wyoming laeuft")
+
+    for gut, text in ms_tls.selbsttest():
+        zeilen.append(("[OK]   " if gut else "[FEHL] ") + "Zertifikat: " + text)
+        fehler += 0 if gut else 1
 
     # Vorgabenliste: EINE Datei, und beide Seiten muessen sie finden.
     if not VORGABEN:

@@ -367,6 +367,12 @@ function sp_test_dienstzeilen(array $cfg, array $abbild)
             $zeilen[] = sp_pruefzeile(-1, sp_t('UI020.F_KALENDER'), sp_e(sp_t('UI020.A_KALENDER_UNBEKANNT')));
         }
     }
+    $sp_mse = sp_lb_miniserver_roh();
+    foreach ($sp_mse as $sp_mn => $sp_m1) {
+        list($sp_zs, $sp_zt) = mstls_pruefzeile($sp_m1['ip'], $sp_m1['https'] ? $sp_m1['porthttps'] : $sp_m1['port'],
+            $sp_m1['https'], !empty($cfg['ms_zert_streng']), 'sp_t');
+        $zeilen[] = sp_pruefzeile($sp_zs, sp_e(sp_t('MSTLS.PRUEF')) . (count($sp_mse) > 1 ? ' (' . $sp_mn . ')' : ''), sp_e($sp_zt));
+    }
     /* 0.12.13: Wetterfragen aus dem Abbild-Block wetter {lage, haus_lage, linie_lage, grund, grad, warnstufe}. Aus ist grau,
      * der Ersatzweg gruen mit Hinweis, ohne frische Daten rot mit Hilfe. */
     if (empty($cfg['wetter_fragen_ein'])) {
