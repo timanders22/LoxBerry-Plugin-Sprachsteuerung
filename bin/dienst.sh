@@ -151,6 +151,7 @@ PLOG="$LBHOMEDIR/log/plugins/$PNAME"
 PCONFIG="$LBHOMEDIR/config/plugins/$PNAME"
 PID="$PDATA/dienst.pid"
 SOLL="$PDATA/soll_laufen"
+GESCHEITERT="$PDATA/start_gescheitert"
 # Von preupgrade.sh gelegt, von postinstall.sh entfernt. Sie liegt NEBEN dem
 # Datenordner, weil purge_installation den Ordner selbst loescht. Juenger als
 # eine Stunde heisst: eine Installation laeuft gerade, jetzt wird nichts
@@ -220,6 +221,11 @@ startsperre_nehmen() {
 # 'mkdir -p "$PDATA" "$PLOG"' (siehe oben, F6a, F8a, F9a, F12a).
 ordner_anlegen() {
     mkdir -p "$PDATA" "$PLOG" 2>/dev/null
+}
+
+start_gescheitert_merken() {
+    ordner_anlegen
+    date +%s 2>/dev/null > "$GESCHEITERT"
 }
 
 # Die Startdatei kappen, wenn sie groesser als $1 Bytes ist; es bleiben die
@@ -350,6 +356,7 @@ starten() {
         return 4
     fi
     if laeuft_pid; then
+        rm -f "$GESCHEITERT" "$PDATA.upgrade_anfang/merker/"*
         echo "laeuft bereits (PID $(cat "$PID"))"
         return 0
     fi
@@ -359,21 +366,24 @@ starten() {
     if [ -n "$SP_WAISE" ]; then
         ordner_anlegen
         echo "$SP_WAISE" > "$PID" 2>/dev/null
+        rm -f "$GESCHEITERT" "$PDATA.upgrade_anfang/merker/"*
         echo "laeuft bereits (PID $SP_WAISE, ohne PID-Datei - Nummer zurueckgeschrieben)"
         return 0
     fi
     # VOR dem Sollmerker: was in der Luecke gestartet wuerde, schriebe in
     # einen Datenordner, den der Installer gleich abraeumt.
     if sperre_gilt; then
-        echo "Eine Installation laeuft - der Dienst wird danach gestartet."
+        echo "Eine Aktualisierung dieses Plugins laeuft - jetzt wird nichts gestartet. Lief der Dienst vorher und wurde er seitdem nicht angehalten, startet ihn die Installation am Ende selbst; sonst danach erneut starten."
         return 0
     fi
     if [ ! -x "$PY" ]; then
         echo "FEHLER: virtuelle Python-Umgebung fehlt ($PY). Plugin neu installieren."
+        start_gescheitert_merken
         return 1
     fi
     if [ ! -f "$SKRIPT" ]; then
         echo "FEHLER: $SKRIPT fehlt. Plugin neu installieren."
+        start_gescheitert_merken
         return 1
     fi
     if [ ! -f "$PCONFIG/sprachsteuerung.json" ]; then
@@ -398,6 +408,7 @@ starten() {
     echo $! > "$PID"
     sleep 1
     if laeuft; then
+        rm -f "$GESCHEITERT" "$PDATA.upgrade_anfang/merker/"*
         echo "gestartet (PID $(cat "$PID"))"
         return 0
     fi
@@ -409,6 +420,7 @@ starten() {
     #     schreibt je Lauf zwei Zeilen auf die Ramdisk, waehrend die
     #     Oberflaeche "gestoppt" zeigt. REGELN_2, Dashboard-Sitzung.
     rm -f "$SOLL"
+    start_gescheitert_merken
     return 1
 }
 
@@ -424,7 +436,8 @@ anhalten() {
     # Sperre schon (SP_SPERRE_GEHALTEN), dann ist das hier ohne Wirkung.
     startsperre_nehmen \
         || echo "Ein anderer Start dieses Plugins laeuft seit ueber 15 Sekunden - es wird trotzdem angehalten."
-    rm -f "$SOLL"
+    rm -f "$SOLL" "$GESCHEITERT"
+    [ -n "${UPGD_LAEUFT:-}" ] || rm -f "$PDATA.upgrade_anfang/merker/"* "$PDATA.upgrade_daten/daten/soll_laufen" "$PDATA.soll_laufen"
     # S5: ALLE eigenen Dienste, auch Waisen ohne PID-Datei. Vor dem harten Signal neu gesucht - nie nach blossem
     # kill -0 auf eine alte Nummer.
     SP_ZIELE=$(dienste)
@@ -454,6 +467,10 @@ case "$1" in
     start)   starten ;;
     stop)    anhalten ;;
     restart)
+        if sperre_gilt; then
+            echo "Eine Aktualisierung dieses Plugins laeuft - der Dienst wurde nicht angefasst. Lief er vorher und wurde er seitdem nicht angehalten, startet ihn die Installation am Ende selbst; sonst danach erneut starten."
+            exit 0
+        fi
         # Anhalten und Starten unter EINER Sperre: sonst koennte ein
         # Waechter zwischen beiden einen Dienst starten und restart
         # danach einen zweiten.

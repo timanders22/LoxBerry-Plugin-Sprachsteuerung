@@ -36,6 +36,7 @@ require_once __DIR__ . '/sicherung.php';
 require_once __DIR__ . '/schaubild.php';
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 0.12.25, Regeln/07)
 require_once __DIR__ . '/ms_tls.php';
+require_once __DIR__ . '/gesund.php';
 
 /* 0.12.0 (I2): die gemeinsame Feldpruefung der Oberflaeche - dieselben Regeln
  * wie das Formular, damit "Einstellungen zurueckspielen" nichts annimmt, was das
@@ -887,6 +888,7 @@ function sp_config_speichern($cfg, $lade_behalten = true)
  */
 function sp_saetze($erzeugen = true)
 {
+    static $gemeldet = false;
     $p = sp_paths();
     // Wie bei sp_config(): nach INHALT entscheiden. Eine Satzdatei ohne die
     // beiden Schluessel 'regeln' und 'ziele' ist keine Satzdatei - eine
@@ -908,6 +910,12 @@ function sp_saetze($erzeugen = true)
                 . 'wiederhergestellt: ' . $p['sicherung_saetze']
                 . ($rest !== '' && $rest !== '{}' && $rest !== '[]'
                     ? ' (der vorherige Inhalt liegt unter ' . $p['saetze'] . '.kaputt)' : '') . '.');
+        } else {
+            if (!$gemeldet) {
+                sp_log('WARNUNG: Die Satzdatei liess sich nicht aus der Zweitschrift zurueckholen: ' . $p['saetze']);
+            }
+            $gemeldet = true;
+            return $z;
         }
     }
     return sp_json_lesen($p['saetze']);
@@ -957,13 +965,15 @@ function sp_zweitschrift_ziehen($quelle, $ziel, array $neu, array $felder, $rech
     // Atomar (sp_datei_kopieren_atomar()); ohne ausdrueckliche Rechte 0600 -
     // auch die Satzdatei braucht kein Lesen fuer alle, Dienst und Oberflaeche
     // laufen unter demselben Benutzer.
-    return sp_datei_kopieren_atomar($quelle, $ziel, $rechte !== null ? $rechte : 0600);
+    if (sp_datei_kopieren_atomar($quelle, $ziel, $rechte !== null ? $rechte : 0600)) { return true; }
+    sp_log('WARNUNG: Die Zweitschrift liess sich nicht erneuern: ' . $ziel);
+    return false;
 }
 
 function sp_saetze_speichern($saetze)
 {
     $p = sp_paths();
-    if (!sp_json_schreiben($p['saetze'], $saetze)) { return false; }
+    if (!sp_json_schreiben($p['saetze'], $saetze, 0600)) { return false; }
     sp_zweitschrift_ziehen($p['saetze'], $p['sicherung_saetze'], (array) $saetze,
                            array('regeln', 'ziele'));
     return true;
@@ -1398,9 +1408,11 @@ function sp_ist_dienst($pid)
     return $r !== false && $argv[1] === $r . '/sprachsteuerung_dienst.py';
 }
 
+/** 1 = soll laufen; auch nach einem gescheiterten Start (bin/dienst.sh nimmt soll_laufen dann zurueck). */
 function sp_dienst_soll()
 {
-    return is_file(sp_paths()['datadir'] . '/soll_laufen') ? 1 : 0;
+    $d = sp_paths()['datadir'];
+    return is_file($d . '/soll_laufen') || is_file($d . '/start_gescheitert') ? 1 : 0;
 }
 
 /**
@@ -1420,12 +1432,21 @@ function sp_archiv_verweigert()
     return !empty($p['archiv']) ? sprintf(sp_t('LIB012.ARCHIV_WURZEL'), $p['archiv']) : sp_t('LIB012.ARCHIV');
 }
 
+/** Unter der Update-Marke: der Satz fuer die Seite, sonst ''. */
+function sp_dienst_sperre($befehl = 'restart')
+{
+    $p = sp_paths();
+    return gesund_dienst_sperre($p['home'], $p['plugin'], $befehl);
+}
+
 /** $befehl ist 'start', 'stop' oder 'restart'. Rueckgabe: array(ok, Ausgabe) */
 function sp_dienst($befehl)
 {
     if (!in_array($befehl, array('start', 'stop', 'restart'), true)) {
         return array(0, sp_t('LIB012.DIENST_BEFEHL'));
     }
+    $sperre = sp_dienst_sperre($befehl);
+    if ($sperre !== '') { return array(0, $sperre); }
     $sp_nein = sp_archiv_verweigert();
     if ($sp_nein !== '') { return array(0, $sp_nein); }
     $skript = sp_paths()['bindir'] . '/dienst.sh';
@@ -2317,7 +2338,7 @@ function sp_mqtt_zustand()
     };
     $erg = array(
         'gefunden'   => 1,
-        'autostart'  => sp_wahr($hol('Gatewayautostart')) ? 1 : 0,
+        'autostart'  => gesund_autostart($hol('Gatewayautostart')) ? 1 : 0,
         'udpport'    => (int) $hol('Udpinport'),
         // 0 heisst 'nicht lesbar' und NICHT '1'. Wer hier auf 1 vorbelegt,
         // behauptet fuer die Haelfte der Anlagen etwas Falsches - siehe
@@ -2593,6 +2614,77 @@ function sp_statuszeile()
         $teile[] = $feld . '=' . (isset($werte[$feld]) ? $werte[$feld] : 0);
     }
     return implode(';', $teile);
+}
+
+/** Frist in s fuer das Lebenszeichen (der Dienst schreibt es alle 15 s) und Anlaufzeit der Sprachdienste und Mikrofone. */
+define('SP_STILLSTAND_S', 300);
+
+/** Die V2-Haken, die der Healthcheck erwartet: Themen des Musterprojekts, die der Dienst mit diesen Einstellungen sendet. */
+function sp_v2_haken_soll($cfg)
+{
+    $ansage = $cfg['tts']['mode'] !== 'aus' && $cfg['antwortweg'] !== 'satellit';
+    $aus = array();
+    foreach (sp_mqtt_namen($cfg) as $z) {
+        if ($z['muster'] === '' || (!$ansage && $z['thema'] === 'ansage')
+            || ((!$ansage || empty($cfg['mqtt_dauer_ein'])) && in_array($z['thema'], array('ansage_ok', 'ansage_grund'), true))) { continue; }
+        $aus[] = array('thema' => $z['voll'], 'name' => $z['name'], 'noncached' => $z['v2'] === 'N');
+    }
+    return $aus;
+}
+
+/** Die Fakten fuer den Healthcheck (gesund.php). sp_config(false) und sp_saetze(false) heilen und schreiben nicht. */
+function sp_gesund_lage()
+{
+    $p = sp_paths();
+    $da = sp_config_hat_inhalt(sp_inhalt_oder_null($p['config']));
+    $kaputt = !$da && ((is_file($p['config']) && !is_readable($p['config']))
+        || sp_config_hat_inhalt(sp_inhalt_oder_null($p['sicherung'])));
+    $cfg = sp_config(false);
+    $soll = sp_dienst_soll() === 1;
+    $laeuft = sp_dienst_pid() > 0;
+    $alter = sp_alter();
+    $start = gesund_dateialter($p['datadir'] . '/dienst.pid');
+    $b = array(gesund_b_konfig($kaputt), $da || $kaputt ? null : gesund_b_einrichten(), $da || $soll ? gesund_b_dienst($soll, $laeuft) : null);
+    if ($laeuft) { $b[] = gesund_b_alter('LEBEN', $alter, SP_STILLSTAND_S, null, $start); }
+    $mikros = is_array($cfg['satelliten']) ? array_values(array_filter($cfg['satelliten'], 'is_array')) : array();
+    if ($da && !$mikros) { $b[] = gesund_b_einrichten(sp_t('REITER.MIKROFONE')); }
+    if ($da && $mikros) {
+        $s = sp_saetze(false);
+        $b[] = gesund_b_fehlt(array_merge(empty($s['regeln']) ? array(sp_t('ALLG.SAETZE')) : array(),
+                                          empty($s['ziele']) ? array(sp_t('ALLG.ZIELE')) : array()));
+    }
+    $zusatz = '';
+    if ($mikros && $laeuft && $alter >= 0 && $alter <= SP_STILLSTAND_S) {
+        $lox = sp_loxone();
+        $stand = sp_satelliten();
+        $verbunden = 0;
+        $stumm = array();
+        foreach ($mikros as $i => $m) {
+            $host = isset($m['host']) && is_scalar($m['host']) ? (string) $m['host'] : '';
+            $name = isset($m['name']) && is_scalar($m['name']) && (string) $m['name'] !== '' ? (string) $m['name'] : $host;
+            if (!isset($stand[$name]['zustand'])) { continue; }
+            if ($stand[$name]['zustand'] !== 'getrennt') { $verbunden++; continue; }
+            $stumm[] = $name === $host ? sprintf(sp_t('GESUND.MIKROFON'), $i + 1) : $name;     // nie die Adresse
+        }
+        $zusatz = sprintf(sp_t('GESUND.MIKROFONE'), $verbunden, count($mikros));
+        if ($start > SP_STILLSTAND_S) {
+            $n = isset($lox['dienste_gesamt']) ? (int) $lox['dienste_gesamt'] : 0;
+            $ok = isset($lox['dienste_ok']) ? (int) $lox['dienste_ok'] : 0;
+            if ($ok < $n) { $b[] = array(4, sprintf(sp_t('GESUND.DIENSTE'), $ok, $n)); }
+            $b[] = gesund_b_stumm($stumm);
+        } elseif ($stumm) {
+            $b[] = array(6, $zusatz);
+        }
+    }
+    $l = sp_json_lesen($p['datadir'] . '/ausgabe.json');
+    if ($da && $cfg['tts']['mode'] !== 'aus' && $cfg['antwortweg'] !== 'satellit' && !empty($l['ts']) && empty($l['ok'])
+        && isset($l['modus'], $l['grund']) && $l['modus'] === $cfg['tts']['mode']
+        && !in_array($l['grund'], array('ruhe', 'bremse', 'aus'), true)) {     // diese drei sind gewollt
+        $b[] = array(4, sprintf(sp_t('GESUND.ANSAGE'), gesund_dauer(time() - (int) $l['ts'])));
+    }
+    return array('bereit' => $da && $soll, 'befunde' => $b,
+        'gut' => gesund_gut('LEBEN', $alter, $zusatz),
+        'mqtt' => empty($cfg['mqtt_ein']) ? '' : 'udp', 'haken' => empty($cfg['mqtt_ein']) ? null : sp_v2_haken_soll($cfg));
 }
 
 /** Vorlage fuer den Import in Loxone Config. Rueckgabe: array(name, inhalt) */

@@ -1017,6 +1017,11 @@ def satellit_eintrag(cfg: dict, name: str) -> dict:
 # Gesendet wird ueber den UDP-Eingang: so braucht das Plugin keine
 # Broker-Zugangsdaten.
 # ---------------------------------------------------------------------------
+def sp_autostart(w):
+    return w is None or str(w).strip().lower() in ("", "1", "true", "yes", "on", "enabled", "enable",
+                                                   "check", "checked", "select", "selected")
+
+
 def mqtt_zustand() -> dict:
     gen = json_lesen(LBHOME / "config" / "system" / "general.json")
     m = gen.get("Mqtt") or gen.get("mqtt") or {}
@@ -1030,7 +1035,7 @@ def mqtt_zustand() -> dict:
     except (TypeError, ValueError):
         fassung = 0
     return {"gefunden": bool(m),
-            "autostart": 1 if str(autostart) in ("1", "true", "True") else 0,
+            "autostart": 1 if m and sp_autostart(autostart) else 0,
             "udpport": udp,
             "fassung": fassung,
             "broker": str(m.get("Brokerhost", m.get("brokerhost", ""))),
@@ -5234,6 +5239,7 @@ def _loxone_ansagen_kern(cfg: dict, text: str, zonen: str = "", art: str = "ansa
         # in Loxone Config am Textgenerator haengt.
         if cfg.get("mqtt_ein"):
             mqtt_senden({"ansage": text}, praefix_von(cfg), cfg)
+            ausgabe_vermerken(modus, {"ok": 1})
             if ansage:
                 ansage_vermerken()
             return {"ok": 1, "grund": "audioserver_mqtt"}
@@ -5241,11 +5247,13 @@ def _loxone_ansagen_kern(cfg: dict, text: str, zonen: str = "", art: str = "ansa
                        "Ansage: Modus 'Originaler Loxone Audioserver' und MQTT "
                        "abgeschaltet - der Text erreicht den Textgenerator nicht.",
                        3600)
+        ausgabe_vermerken(modus, {"ok": 0, "grund": "audioserver", "meldung": "MQTT ist abgeschaltet."})
         return {"ok": 0, "grund": "audioserver"}
     if url == "":
         melde_gebremst("tts_keine_adresse",
                        "Ansage uebersprungen: fuer die Loxone-Audioausgabe ist "
                        "keine Adresse eingetragen.")
+        ausgabe_vermerken(modus, {"ok": 0, "grund": "keine_adresse", "meldung": "Es ist keine Adresse eingetragen."})
         return {"ok": 0, "grund": "keine_adresse"}
     # Die Adresse traegt den Ansagetext (und in einer eigenen Vorlage womoeglich
     # Zugangsdaten): in den Mitschnitt kommt sie mit {text} statt des Texts,
@@ -5263,7 +5271,9 @@ def _loxone_ansagen_kern(cfg: dict, text: str, zonen: str = "", art: str = "ansa
     if fehler:
         melde_gebremst("tts_fehler", "Ansage fehlgeschlagen: " + fehler)
         melden(3, "Die Ansage ueber die Loxone-Audioausgabe schlaegt fehl: " + fehler, "tts")
+        ausgabe_vermerken(modus, {"ok": 0, "grund": "abruf", "meldung": fehler})
         return {"ok": 0, "fehler": fehler}
+    ausgabe_vermerken(modus, {"ok": 1})
     if ansage:
         ansage_vermerken()
     # Nr. 40: vom Ansagetext nur seine Laenge.

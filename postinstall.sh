@@ -157,7 +157,9 @@ SP_PBIN_P=$(cd "$PBIN" 2>/dev/null && pwd -P)
 SP_DIENST_P="${SP_PBIN_P:+$SP_PBIN_P/sprachsteuerung_dienst.py}"
 SP_UID=$(id -u loxberry 2>/dev/null || id -u)
 if [ -n "$MARKE_GILT" ]; then
+    SP_GESCHEITERT=$(cat "$PDATA/start_gescheitert" 2>/dev/null)
     [ -x "$PBIN/dienst.sh" ] && "$PBIN/dienst.sh" stop >/dev/null 2>&1
+    [ -n "$SP_GESCHEITERT" ] && echo "$SP_GESCHEITERT" 2>/dev/null > "$PDATA/start_gescheitert"
     SP_WAISEN=$(sp_dienste_suchen "$SP_DIENST" "$SP_UID")
     if [ -n "$SP_WAISEN" ]; then
         kill $SP_WAISEN 2>/dev/null
