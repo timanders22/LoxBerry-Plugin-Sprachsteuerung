@@ -48,7 +48,7 @@ if [ -f "$BASE/data/plugins/$PFOLDER.upgrade_laeuft" ]; then
     if [ ! -d "$BASE/data/plugins/$PFOLDER" ]; then
         SP_WIEDERHOLUNG=ja
     else
-        for LANG_F in verlauf.json messwerte.json ansagen.json ruhe.json; do
+        for LANG_F in verlauf.json messwerte.json ansagen.json ruhe.json gemeldet.json; do
             [ -f "$BASE/data/plugins/$PFOLDER.upgrade_sicherung/$LANG_F" ] && SP_WIEDERHOLUNG=ja
         done
     fi
@@ -321,7 +321,7 @@ chmod 0700 "$LANG_SICHER" 2>/dev/null
 # Stand. Ergaenzt wird nur, was in der Sicherung noch fehlt.
 [ -n "$SP_WIEDERHOLUNG" ] && [ -f "$LANG_SICHER/angelegt" ] \
     || date +%s > "$LANG_SICHER/angelegt" 2>/dev/null
-for LANG_F in verlauf.json messwerte.json ansagen.json ruhe.json; do
+for LANG_F in verlauf.json messwerte.json ansagen.json ruhe.json gemeldet.json; do
     [ -n "$SP_WIEDERHOLUNG" ] && [ -f "$LANG_SICHER/$LANG_F" ] && continue
     zs_sichere "$BASE/data/plugins/$PFOLDER/$LANG_F" "$LANG_SICHER/$LANG_F"
 done

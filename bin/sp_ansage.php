@@ -94,7 +94,8 @@ if (!is_array($auftrag) || !isset($auftrag['art']) || !is_string($auftrag['art']
     exit(2);
 }
 /* 0.12.25 (Entscheidung des Hausherrn 24.11.2026, F2): eine Stoerung des Dienstes an SignalBot ueber das gemeinsame
- * Modul meldung.php (Auftrag {"art": "meldung", "anlass", "text"}). Block, Haken, Sperre, Bremse und Versand stehen in der
+ * Modul meldung.php (Auftrag {"art": "meldung", "anlass", "text"}, bei anhaltenden Stoerungen dazu "schluessel" und
+ * "stand": 2 = neu, 1 = haelt an, 0 = vorbei; "seit": der erste Versuch, auf den die Antwort ausblieb). Block, Haken, Sperre, Bremse und Versand stehen in der
  * Bibliothek der Oberflaeche (sp_meld_senden()). Antwort EINE Zeile MELDUNG;REGEL=<r>;LAGE=<l>, Rueckgabe 0 (2 bei einem
  * unbrauchbaren Auftrag, 1 ohne Bibliothek). */
 if ($auftrag['art'] === 'meldung') {
@@ -110,8 +111,22 @@ if ($auftrag['art'] === 'meldung') {
         echo "MELDUNG;REGEL=AUFRUF;LAGE=-\n";
         exit(2);
     }
-    $sp_mr = sp_meld_senden(array(array('schluessel' => $sp_ma . '|' . substr(md5($sp_mt), 0, 10), 'anlass' => $sp_ma,
-                                        'text' => $sp_mt)), sp_config(false));
+    $sp_c = sp_config(false);
+    $sp_dauer = isset($auftrag['stand'], $auftrag['schluessel']) && is_int($auftrag['stand']) && is_string($auftrag['schluessel']);
+    $sp_s = $sp_ma . '|' . substr(md5($sp_dauer ? $auftrag['schluessel'] : $sp_mt), 0, 10);
+    $sp_seit = isset($auftrag['seit']) && is_int($auftrag['seit']) ? $auftrag['seit'] : 0;
+    if (strpos(meld_seither($sp_s, $sp_seit, sp_paths()['datadir']), 'm') !== false) {
+        echo "MELDUNG;REGEL=SCHON;LAGE=-\n";
+        exit(0);
+    }
+    if ($sp_dauer) {
+        $sp_weg = sp_meld_nachholen($sp_s, meld_anlass_an(sp_meld_block($sp_c), $sp_ma) ? $auftrag['stand'] : 0, $sp_seit > 0 ? $sp_seit : time());
+        if ($auftrag['stand'] !== 2 && $sp_weg === '') {
+            echo "MELDUNG;REGEL=SPERRE;LAGE=-\n";
+            exit(0);
+        }
+    }
+    $sp_mr = sp_meld_senden(array(array('schluessel' => $sp_s, 'anlass' => $sp_ma, 'text' => $sp_mt)), $sp_c);
     $sp_ml = (is_array($sp_mr) && is_array($sp_mr['q']) && isset($sp_mr['q']['lage'])) ? (string) $sp_mr['q']['lage'] : '-';
     echo 'MELDUNG;REGEL=' . (is_array($sp_mr) ? ($sp_mr['regel'] !== '' ? $sp_mr['regel'] : 'GESENDET') : 'AUS')
         . ';LAGE=' . preg_replace('/[^a-z_-]/', '', $sp_ml) . "\n";

@@ -1249,7 +1249,7 @@ if ($sp_post && isset($_POST['mikros_speichern'])) {
         // Die Felder der Raumausgabe heissen in der Regel ausgabe.<name>, im Formular m_a_<kurz>.
         $sp_rafeld = array('ausgabe.alexa_geraet' => 'm_a_alexa', 'ausgabe.google_geraet' => 'm_a_google',
                            'ausgabe.cc_ziel' => 'm_a_cc', 'ausgabe.sonos_zone' => 'm_a_sonos', 'ausgabe' => 'm_a_alexa');
-        foreach (sp_satelliten_befunde($sp_neu) as $sp_b) {
+        foreach (sp_satelliten_befunde($sp_neu, $sp_altliste) as $sp_b) {
             $sp_fehler[] = sp_e($sp_b['text']);
             if ($sp_b['idx'] !== null && $sp_b['feld'] !== '') {
                 sp_bean(isset($sp_rafeld[$sp_b['feld']]) ? $sp_rafeld[$sp_b['feld']] : 'm_' . $sp_b['feld'], $sp_b['idx']);
@@ -3184,6 +3184,9 @@ $sp_ccr = isset($sp_ccr['liste']) && is_array($sp_ccr['liste']) ? array_filter($
 <datalist id="sp_raeume">
 <?php foreach ($sp_raum_liste as $sp_rn) { ?>  <option value="<?= sp_e($sp_rn) ?>"></option>
 <?php } ?></datalist>
+<?php if ($sp_doppelt = sp_satelliten_doppelt($sp_liste)) { ?>
+<div class="sm-warnung"><?= sp_e(sprintf(sp_t('UI012.MIKRO_DOPPELT'), implode(', ', $sp_doppelt))) ?></div>
+<?php } ?>
 <?php if (count($sp_liste) > 8) { ?>
 <div class="sm-warnung"><?= sp_e(sprintf(sp_t('UI012.MIKRO_MEHR_ALS_ACHT'), count($sp_liste))) ?></div>
 <?php } ?>

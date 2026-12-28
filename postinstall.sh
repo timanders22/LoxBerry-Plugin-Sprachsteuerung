@@ -423,7 +423,7 @@ if [ -z "$MARKE_GILT" ]; then
     sp_neuinstallation_beiseite "$BASE/data/plugins/$PFOLDER.soll_laufen"
 elif [ -d "$LANG_SICHER" ]; then
     LANG_FEHLER=0
-    for LANG_F in verlauf.json messwerte.json ansagen.json ruhe.json; do
+    for LANG_F in verlauf.json messwerte.json ansagen.json ruhe.json gemeldet.json; do
         [ -f "$LANG_SICHER/$LANG_F" ] || continue
         LANG_ZIEL="$PDATA/$LANG_F"
         if cp -p "$LANG_SICHER/$LANG_F" "$LANG_ZIEL.rueckholung" 2>/dev/null \

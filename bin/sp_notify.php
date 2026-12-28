@@ -90,11 +90,16 @@ if (!function_exists('notify_ext')) {
     exit(1);
 }
 
-notify_ext(array(
+require_once $home . '/webfrontend/html/plugins/' . $paket . '/meldung.php';
+echo "ABLEGEN\n";     // blieb die Antwort danach aus, gilt sie als abgelegt
+if (!meld_glocke(array(
     'PACKAGE'  => $paket,
     'NAME'     => 'Sprachsteuerung',
     'MESSAGE'  => $text,
     'SEVERITY' => $schwere,
-));
+))) {
+    fwrite(STDERR, "Der Webserver des LoxBerry hat die Benachrichtigung nicht angenommen.\n");
+    exit(1);
+}
 
 exit(0);

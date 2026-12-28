@@ -345,12 +345,11 @@ function sp_wert_pruefen($pfad, $wert)
  * oder null, 'feld' => name|art|host|port|raum|zone|schluessel|'', 'text').
  *
  * Je Zeile der ERSTE Befund (wie bis 0.11.15 im Formular); danach doppelte
- * Namen. Der Name eines Mikrofons ist sein Schluessel im Dienst
- * (satellit_eintrag(): name, sonst host) - zwei gleiche Namen hiessen, dass
- * der Zustand des einen beim anderen steht. Verglichen wird ohne Gross-
- * und Kleinschreibung, und der leere Name zaehlt als die Adresse.
+ * Namen (sp_satellit_vergleich()): $bestand ist die gespeicherte Liste; was dort schon doppelt steht, bleibt
+ * speicherbar. Ohne $bestand (Zurueckspielen) ist ein doppelter Name kein Befund, sondern ein Hinweis
+ * (sp_satelliten_doppelt()).
  */
-function sp_satelliten_befunde($liste)
+function sp_satelliten_befunde($liste, $bestand = null)
 {
     $kt = function ($text) { return sp_pruef_klartext($text); };
     $aus = array();
@@ -363,6 +362,7 @@ function sp_satelliten_befunde($liste)
         $aus[] = array('idx' => null, 'feld' => '', 'text' => $kt(sprintf(sp_t('UI012.FEHLER_MIKRO_ACHT'), $belegt)));
     }
     $namen = array();
+    $frei = array_count_values(array_map('sp_satellit_vergleich', (array) $bestand));
     foreach ($liste as $i => $s) {
         $zeile = is_int($i) ? $i + 1 : 0;
         $idx = is_int($i) ? $i : null;
@@ -427,14 +427,40 @@ function sp_satelliten_befunde($liste)
             }
         }
         $name = (isset($s['name']) && $s['name'] !== '') ? (string) $s['name'] : (string) $host;
-        $vgl = strtolower($name);
-        if (isset($namen[$vgl])) {
+        $vgl = sp_satellit_vergleich($s);
+        $namen[$vgl][] = $zeile;
+        if ($bestand !== null && count($namen[$vgl]) > max(1, isset($frei[$vgl]) ? $frei[$vgl] : 0)) {
             $aus[] = array('idx' => $idx, 'feld' => 'name',
-                           'text' => $kt(sprintf(sp_t('UI012.FEHLER_MIKRO_DOPPELT'), $zeile, $name, $namen[$vgl])));
-            continue;
+                           'text' => $kt(sprintf(sp_t('UI012.FEHLER_MIKRO_DOPPELT'), $zeile, $name, $namen[$vgl][0])));
         }
-        $namen[$vgl] = $zeile;
     }
+    return $aus;
+}
+
+/**
+ * Der Name eines Mikrofons, vergleichbar gemacht. Unter ihm fuehrt der Dienst Raum, Zone, Rueckfrage und Zustand, und aus
+ * ihm bildet er das Thema mikrofon/<name>/zustand: Zwei gleiche Namen vermischen die Werte. Ohne Namen zaehlt die Adresse.
+ */
+function sp_satellit_vergleich($s)
+{
+    $n = '';
+    foreach (array('host', 'name') as $f) {
+        if (is_array($s) && isset($s[$f]) && is_string($s[$f]) && $s[$f] !== '') { $n = $s[$f]; }
+    }
+    $t = sp_cc_thema($n);
+    return strtolower($t === 'geraet' ? $n : $t);
+}
+
+/** Die Namen, die mehr als ein Mikrofon der Liste traegt. */
+function sp_satelliten_doppelt($liste)
+{
+    $namen = array();
+    foreach (is_array($liste) ? array_filter($liste, 'is_array') : array() as $s) {
+        $namen[sp_satellit_vergleich($s)][] = isset($s['name']) && is_string($s['name']) && $s['name'] !== '' ? $s['name']
+            : (isset($s['host']) && is_string($s['host']) ? $s['host'] : '');
+    }
+    $aus = array();
+    foreach ($namen as $l) { if (count($l) > 1) { $aus[] = implode(' / ', array_unique($l)); } }
     return $aus;
 }
 

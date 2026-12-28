@@ -1469,6 +1469,7 @@ function sp_dienst($befehl)
     if ($code === 4) {
         return array(4, $text);
     }
+    if ($befehl === 'stop' && $code === 0) { meld_merker_schreiben(sp_paths()['datadir'] . '/gemeldet.json', ''); }
     return array($code === 0 ? 1 : 0, $text);
 }
 
@@ -3186,8 +3187,8 @@ function sp_sicherung_alt_erkennen($daten)
  *
  * Auftrag des Hausherrn 23.11.2026, Entscheidungen 23./24.11.2026: dieselben Anlaesse wie die Ansage, eigener Haken je
  * Anlass, ab Werk aus; Sperre, Bremse und Versand im Modul. Die Erkennung laeuft auch ohne Ausgabeart, wenn eine Meldung
- * eingeschaltet ist (sp_meld_aktiv()), und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will
- * (sp_meld_will()); der Sender trennt die Wege wieder (sp_meld_nur_ansage()).
+ * eingeschaltet ist, und legt einen Anlass hin, wenn Ansage ODER Meldung ihn will;
+ * der Sender trennt die Wege wieder.
  */
 
 /** Die meldbaren Anlaesse: Name => Beschriftung (dieselben wie die Ansage). */
@@ -3225,36 +3226,10 @@ function sp_meld_bean($cfg = null)
     return $f;
 }
 
-/** Ist irgendein Anlass zur Meldung eingeschaltet? Dann laeuft die Erkennung auch ohne Ausgabeart. */
-function sp_meld_aktiv($cfg = null)
-{
-    return meld_irgendein_an(sp_meld_block($cfg));
-}
-
-/** Will die Ansage ODER die Meldung diesen Anlass? */
-function sp_meld_will($a, $cfg = null)
-{
-    if ($cfg === null) { $cfg = sp_config(false); }
-    return sp_ansage_anlass_sprache($a, $cfg) || meld_anlass_an(sp_meld_block($cfg), (string) $a);
-}
-
 /** Der Kontext des Moduls: Datenordner (data/plugins/<ordner>, daraus der Absender) und Texte - wie bei der Ansage. */
 function sp_meld_k()
 {
     return array('plugin' => sp_paths()['plugin'], 'ordner' => sp_paths()['datadir'], 't' => function ($s) { return sp_t($s); });
-}
-
-/** Fuer die Ansage nur Eintraege, deren Ansage-Haken gesetzt ist; ein Eintrag ohne bekannten Anlass bleibt wie bisher. */
-function sp_meld_nur_ansage(array $l, $cfg = null)
-{
-    if ($cfg === null) { $cfg = sp_config(false); }
-    $anl = sp_meld_anlaesse();
-    $aus = array();
-    foreach ($l as $e) {
-        if (is_array($e) && array_key_exists(meld_anlass_von($e), $anl) && !sp_ansage_anlass_sprache(meld_anlass_von($e), $cfg)) { continue; }
-        $aus[] = $e;
-    }
-    return $aus;
 }
 
 /** Die Eintraege an SignalBot melden. Protokoll: eine Zeile, wenn gesendet oder gescheitert (nie der Text). */
@@ -3268,6 +3243,15 @@ function sp_meld_senden(array $l, $cfg = null)
         sp_log(meld_regel_kurz($a));
     }
     return $a;
+}
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function sp_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = sp_paths()['datadir'];
+    $c = sp_config(false);
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($c) { return array('block' => sp_meld_block($c), 'm' => sp_meld_block($c)['sperre_min']); });
 }
 
 /** Der Knopf "Testmeldung senden": array(angenommen, Satz). Geht an Haken, Sperre und Bremse vorbei. */
@@ -3534,6 +3518,8 @@ function sp_sicherung_hinweise($roh, $neu, $jetzt)
     if ($fs === 1) {
         $h[] = sp_e(sprintf(sp_t('LIB012.SICH_ALT'), $behalten));
     }
+    $doppelt = sp_satelliten_doppelt(isset($neu['satelliten']) ? $neu['satelliten'] : array());
+    if ($doppelt) { $h[] = sp_e(sprintf(sp_t('UI012.MIKRO_DOPPELT'), implode(', ', $doppelt))); }
     return $h;
 }
 

@@ -270,6 +270,7 @@ DATEI_LOXONE = PDATA / "loxone.json"
 DATEI_VERLAUF = PDATA / "verlauf.json"
 DATEI_ANSAGEN = PDATA / "ansagen.json"
 DATEI_RUHE = PDATA / "ruhe.json"
+DATEI_GEMELDET = PDATA / "gemeldet.json"
 DATEI_MITSCHNITT = PLOG / "mitschnitt.log"
 ORDNER_BEFEHLE = PDATA / "befehle"
 # Gruppe 11 (0.12.7, F1/E6): der Name einer Befehlsdatei der Warteschlange - sp_befehl_absetzen() schreibt seit
@@ -284,6 +285,7 @@ DATEI_LOG = PLOG / "sprachsteuerung.log"
 
 sys.path.insert(0, str(SELF))
 import ms_tls   # noqa: E402
+from meld_merker import merker_lesen, merker_schreiben, merker_wartet   # noqa: E402
 try:
     from verstehen import Verstehen, einebnen, ziel_thema   # noqa: E402
     from verstehen import EINGEBAUT_VORGABE                 # noqa: E402
@@ -595,11 +597,20 @@ def meld_anlass(schluessel: str) -> str:
     return ""
 
 
-def meld_signal(anlass: str, text: str) -> bool:
-    """Eine Stoerung an die Bruecke geben. Rueckgabe True, wenn SignalBot sie angenommen hat."""
+def meld_haelt_an(schluessel: str) -> bool:
+    """Eine Stoerung, deren Ende der Dienst sieht (melden_frei()): Ihr Merker gilt bis dahin, jeder andere einen Tag."""
+    return meld_anlass(schluessel) in ("dienste", "mikrofon")
+
+
+def meld_signal(anlass: str, text: str, schluessel: str = "", stand: int = 2, seit: int = 0) -> "bool | None":
+    """Eine Stoerung an die Bruecke geben. Rueckgabe True, wenn SignalBot sie angenommen hat, None, wenn die Antwort ausblieb.
+
+    stand (nur anhaltende Stoerungen): 2 = neu, 1 = haelt an, 0 = vorbei - sp_meld_nachholen(). seit: der erste Versuch."""
     if not anlass:
         return False
-    auftrag = {"art": "meldung", "anlass": anlass, "text": str(text or "")}
+    auftrag = {"art": "meldung", "anlass": anlass, "text": str(text or ""), "seit": seit}
+    if meld_haelt_an(schluessel):
+        auftrag.update(schluessel=schluessel, stand=stand)
     try:
         e = subprocess.run(["php", str(SELF / "sp_ansage.php"), PNAME],
                            input=json.dumps(auftrag, ensure_ascii=False).encode("utf-8"),
@@ -607,25 +618,131 @@ def meld_signal(anlass: str, text: str) -> bool:
     except (OSError, subprocess.SubprocessError) as err:
         melde_gebremst("meld_ruf", "SignalBot-Meldung %s: die Bruecke sp_ansage.php war nicht aufrufbar (%s)."
                        % (anlass, type(err).__name__), 3600)
-        return False
+        return None
     zeilen = e.stdout.decode("ascii", "replace").strip().splitlines()
     roh = zeilen[-1] if zeilen else ""
-    _LOG.info("SignalBot-Meldung %s: rc=%d %s", anlass, e.returncode,
-              "".join(c if (c.isascii() and c.isalnum()) or c in "_.:,|/-=; " else " " for c in roh)[:120])
-    return e.returncode == 0 and "LAGE=angenommen" in roh
+    ok = e.returncode == 0 and "LAGE=angenommen" in roh
+    if ok or stand == 2:
+        _LOG.info("SignalBot-Meldung %s: rc=%d %s", anlass, e.returncode,
+                  "".join(c if (c.isascii() and c.isalnum()) or c in "_.:,|/-=; " else " " for c in roh)[:120])
+    return ok
+
+
+def meld_nachholen(schluessel: str, stand: int, text: str = "-") -> None:
+    """Wartet eine SignalBot-Meldung auf das Ende der Sperre oder auf den Broker? Dann fragt die Bruecke, ob sie jetzt hinausgeht."""
+    if merker_wartet(PDATA):
+        threading.Thread(target=meld_signal, args=(meld_anlass(schluessel), text, schluessel, stand),
+                         name="nachholen", daemon=True).start()
+
+
+MELDE_FRIST_S = 300     # wie SP_STILLSTAND_S im Healthcheck
+_GEMELDET_SPERRE = threading.Lock()
+
+
+def _gemeldet_lesen(datei: Path, jetzt: float) -> dict:
+    try:
+        stand = json.loads(merker_lesen(datei) or "{}")
+    except ValueError:
+        stand = {}
+    stand = stand if isinstance(stand, dict) else {}
+    aus = {k: v for k, v in stand.items()
+           if isinstance(v, (int, float)) and not isinstance(v, bool) and (meld_haelt_an(k) or 0 <= jetzt - v < 2 * 86400)}
+    noch = stand.get("_noch")
+    noch = {k: e for k, e in (noch.items() if isinstance(noch, dict) else ())
+            if isinstance(e, list) and len(e) == 4 and isinstance(e[0], (int, float)) and isinstance(e[1], int) and isinstance(e[2], str)}
+    return dict(aus, _noch=noch) if noch else aus
+
+
+def _noch_merken(schluessel: str, eintrag: list, offen: bool = True) -> None:
+    """Was noch hinaus muss, steht unter "_noch" im Merker und uebersteht so einen Neustart: [Beginn, Schwere, Text, abgelegt?]."""
+    with _GEMELDET_SPERRE:
+        stand = _gemeldet_lesen(DATEI_GEMELDET, time.time())
+        noch = stand.pop("_noch", {})
+        if offen:
+            noch[schluessel] = eintrag
+        elif (noch.get(schluessel) or [0])[0] == eintrag[0]:
+            del noch[schluessel]
+        else:
+            return
+        if noch:
+            stand["_noch"] = noch
+        merker_schreiben(DATEI_GEMELDET, json.dumps(stand, ensure_ascii=False, indent=1))
+
+
+def _gilt_noch(schluessel: str, beginn: int) -> bool:
+    """Eine Stoerung, die vorbei ist oder inzwischen neu begonnen hat, wird nicht mehr nachgereicht."""
+    if not meld_haelt_an(schluessel):
+        return True
+    with _GEMELDET_SPERRE:
+        return _gemeldet_lesen(DATEI_GEMELDET, time.time()).get(schluessel, float("inf")) <= beginn
+
+
+def meldung_faellig(schluessel: str, stunden: float, jetzt: float | None = None, datei: Path | None = None) -> bool:
+    """Darf diese Meldung jetzt hinaus? Der Stand uebersteht Neustart und Update."""
+    jetzt = time.time() if jetzt is None else jetzt
+    datei = datei or DATEI_GEMELDET
+    with _GEMELDET_SPERRE:
+        stand = _gemeldet_lesen(datei, jetzt)
+        if schluessel in stand and (meld_haelt_an(schluessel) or jetzt - stand[schluessel] < stunden * 3600):
+            return False
+        stand[schluessel] = int(jetzt)
+        merker_schreiben(datei, json.dumps(stand, ensure_ascii=False, indent=1))
+        return True
+
+
+def melden_frei(schluessel: str) -> None:
+    """Die Stoerung ist seit MELDE_FRIST_S vorbei: Die naechste mit diesem Schluessel ist neu."""
+    with _GEMELDET_SPERRE:
+        stand = _gemeldet_lesen(DATEI_GEMELDET, time.time())
+        if stand.pop(schluessel, None) is None:
+            return
+        merker_schreiben(DATEI_GEMELDET, json.dumps(stand, ensure_ascii=False, indent=1))
+    meld_nachholen(schluessel, 0)
+
+
+def sat_schluessel(eintrag: dict) -> str:
+    """Der Merker eines Mikrofons: Name, Adresse und Port, denn denselben Namen koennen zwei tragen."""
+    return "sat_%s|%s:%s" % (eintrag.get("name") or eintrag.get("host"), eintrag.get("host"),
+                             eintrag.get("port") or (6053 if eintrag.get("art") == "esphome" else 10700))
+
+
+def sat_merker_umziehen(cfg: dict) -> None:
+    """Ein Merker, der nur den Namen traegt, gilt fuer alle Mikrofone dieses Namens weiter - sonst kaeme ihre Meldung doppelt.
+    Merker ausgetragener Mikrofone fallen weg; eine leere Liste kann auch eine unlesbare Konfiguration sein."""
+    paare = [(sat_schluessel(e), "sat_%s" % (e.get("name") or e.get("host")))
+             for e in cfg.get("satelliten") or [] if isinstance(e, dict)]
+    with _GEMELDET_SPERRE:
+        stand = _gemeldet_lesen(DATEI_GEMELDET, time.time())
+        alt = {n: stand.pop(n) for n in {n for _, n in paare} if n in stand}
+        for k, n in paare:
+            if n in alt:
+                stand.setdefault(k, alt[n])
+        roh = json_lesen_streng(DATEI_CONFIG)
+        lesbar = bool(paare) or (isinstance(roh, dict) and roh.get("satelliten") == [])
+        weg = [k for k in stand if lesbar and k.startswith("sat_") and k not in dict(paare)]
+        if not alt and not weg:
+            return
+        for k in weg:
+            del stand[k]
+        merker_schreiben(DATEI_GEMELDET, json.dumps(stand, ensure_ascii=False, indent=1))
+    for n in [*alt, *weg]:
+        meld_nachholen(n, 0)
+
+
+def dienste_melden(cfg: dict, weg_s: float) -> bool:
+    """Stumme Sprachdienste melden? Wie im Healthcheck: nur mit eingetragenem Mikrofon und nicht gleich nach dem Start."""
+    return weg_s >= MELDE_FRIST_S and any(isinstance(s, dict) for s in cfg.get("satelliten") or [])
 
 
 def melden(schwere: int, text: str, schluessel: str = "", stunden: int = 24) -> None:
     """Eine Meldung ablegen. schwere: 3 = Fehler, 6 = Hinweis.
 
-    Dieselbe Meldung hoechstens einmal je 'stunden' - der Meldebereich soll
-    lesbar bleiben.
+    Ein Ausfall von Mikrofon oder Sprachdiensten einmal, jede andere Meldung
+    hoechstens einmal je 'stunden' - der Meldebereich soll lesbar bleiben.
     """
     schluessel = schluessel or text[:40]
-    jetzt = time.time()
-    if jetzt - _LETZTE_MELDUNG.get("melden_" + schluessel, 0) < stunden * 3600:
+    if not meldung_faellig(schluessel, stunden):
         return
-    _LETZTE_MELDUNG["melden_" + schluessel] = jetzt
     skript = SELF / "sp_notify.php"
     if not skript.is_file():
         return
@@ -646,15 +763,52 @@ def melden(schwere: int, text: str, schluessel: str = "", stunden: int = 24) -> 
     if not in_schleife and threading.current_thread() is not threading.main_thread():
         in_schleife = True
     if in_schleife:
-        threading.Thread(target=_melden_ausfuehren, args=(skript, schwere, text, schluessel),
+        threading.Thread(target=_melden_ausfuehren, args=(skript, schwere, text, schluessel, MELD_VERSUCHE),
                          name="melden", daemon=True).start()
         return
     _melden_ausfuehren(skript, schwere, text, schluessel)
 
 
-def _melden_ausfuehren(skript: Path, schwere: int, text: str, schluessel: str = "") -> None:
-    # 0.12.25: dieselbe Stoerung an SignalBot (Block "Meldungen an SignalBot", ab Werk aus) - ein Nebenweg wie diese Meldung.
-    meld_signal(meld_anlass(schluessel), text)
+MELD_NOCHMAL_S = 60
+MELD_VERSUCHE = 8
+
+
+def _melden_ausfuehren(skript: Path, schwere: int, text: str, schluessel: str = "", versuche: int = 1,
+                       seit: int = 0, notiz: bool = False) -> None:
+    """An SignalBot und in den Benachrichtigungsbereich; ein Weg, der nicht gelang, kommt noch einmal, eine Stunde lang in
+    wachsendem Abstand. seit: der erste Versuch vor einem Neustart."""
+    beginn, signal = seit or int(time.time()), False
+    for n in range(versuche):
+        if n:
+            time.sleep(min(900, MELD_NOCHMAL_S * 2 ** (n - 1)))
+        if seit and not _gilt_noch(schluessel, beginn):
+            break
+        _noch_merken(schluessel, [beginn, schwere, text, notiz])
+        signal = signal or meld_signal(meld_anlass(schluessel), text, schluessel, seit=seit) is not None
+        if not notiz:
+            _noch_merken(schluessel, [beginn], False)     # ein Abbruch waehrend des Ablegens verdoppelt nichts
+            notiz = _notiz_ablegen(skript, schwere, text)
+        if signal and notiz:
+            break
+        _noch_merken(schluessel, [beginn, schwere, text, notiz])
+        seit = beginn
+    _noch_merken(schluessel, [beginn], False)
+
+
+def melden_fortsetzen() -> None:
+    """Nach einem Neustart weiter versuchen, was noch nicht hinausging."""
+    with _GEMELDET_SPERRE:
+        noch = _gemeldet_lesen(DATEI_GEMELDET, time.time()).get("_noch") or {}
+    for schluessel, eintrag in noch.items():
+        if time.time() - eintrag[0] < 3600:     # eine zurueckgestellte Uhr verwirft nichts
+            threading.Thread(target=_melden_ausfuehren, name="melden", daemon=True,
+                             args=(SELF / "sp_notify.php", eintrag[1], eintrag[2], schluessel, MELD_VERSUCHE, eintrag[0], eintrag[3])).start()
+        else:
+            _noch_merken(schluessel, eintrag, False)
+
+
+def _notiz_ablegen(skript: Path, schwere: int, text: str) -> bool:
+    """False, wenn sie nicht abgelegt wurde."""
     try:
         # Der Pluginordner wird MITGEGEBEN: dem Dienst koennen die
         # LoxBerry-Umgebungsvariablen fehlen, und bei einer Zweitinstallation
@@ -670,9 +824,12 @@ def _melden_ausfuehren(skript: Path, schwere: int, text: str, schluessel: str = 
                            % (aus.returncode,
                               (aus.stderr or b"").decode("utf-8", "replace")[:200]),
                            3600)
+            return False
     except (OSError, subprocess.SubprocessError) as err:
         # Eine misslungene Meldung darf den Dienst nicht anhalten.
         melde_gebremst("melden_fehler", "Meldung liess sich nicht ablegen: %s" % err, 3600)
+        return b"ABLEGEN" in (getattr(err, "stdout", None) or b"")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -7392,6 +7549,7 @@ SATELLIT_NACHHALL_S = 0.8
 class Satellit:
     def __init__(self, eintrag: dict, cfg: dict, v) -> None:
         self.name = str(eintrag.get("name") or eintrag.get("host") or "Satellit")
+        self.schluessel = sat_schluessel(eintrag)
         self.host = str(eintrag.get("host") or "")
         self.port = int(eintrag.get("port") or 10700)
         self.raum = str(eintrag.get("raum") or "")
@@ -7456,6 +7614,7 @@ class Satellit:
         keepalive_setzen(schreiber)
         self.zustand = "verbunden"
         self.seit = time.time()
+        steht = asyncio.get_running_loop().call_later(MELDE_FRIST_S, melden_frei, self.schluessel)
         self.schreiber = schreiber
         wecker = None
         # Der laufende Lesevorgang - er wird nie mit einer Zeitschranke
@@ -7716,6 +7875,7 @@ class Satellit:
                         rahmen, gesammelt, sammelt, ende = [], 0, False, None
                         self.zustand = "wartet"
         finally:
+            steht.cancel()
             if lesen is not None:
                 lesen.cancel()
             if arbeit is not None and not arbeit.done():
@@ -7849,6 +8009,19 @@ class Satellit:
             return aus
 
 
+def mikrofon_weg(name: str, schluessel: str, fehler_folge: int, weg_seit: float | None) -> float | None:
+    """Nach jedem Versuch: Fehlt ein Mikrofon MELDE_FRIST_S lang, kommt eine Meldung. Rueckgabe: das neue weg_seit, None = gemeldet."""
+    if fehler_folge == 1:
+        weg_seit = time.monotonic()
+    text = "Das Mikrofon %s ist seit mehreren Versuchen nicht erreichbar." % name
+    if fehler_folge >= 3 and weg_seit is None:
+        meld_nachholen(schluessel, 1, text)
+    elif fehler_folge >= 3 and time.monotonic() - weg_seit >= MELDE_FRIST_S:
+        weg_seit = None
+        melden(3, text, schluessel)
+    return weg_seit
+
+
 async def satellit_betreuen(eintrag: dict, cfg: dict, holen_v) -> None:
     """Haelt einen Satelliten dauerhaft verbunden und faengt sich nach
     Ausfaellen wieder - mit wachsendem Abstand, statt dagegen anzurennen.
@@ -7860,23 +8033,26 @@ async def satellit_betreuen(eintrag: dict, cfg: dict, holen_v) -> None:
     von selbst neu' galt damit nur bis zum ersten Wackler.
     """
     fehler_folge = 0
+    weg_seit = None
     name = str(eintrag.get("name") or eintrag.get("host"))
+    schluessel = sat_schluessel(eintrag)
     while _LAUF:
         sat = Satellit(eintrag, cfg, holen_v())
         SATELLITEN[name] = sat
         try:
             await sat.lauf()
             fehler_folge = 0
+            weg_seit = None
         except (OSError, asyncio.TimeoutError) as err:
             fehler_folge += 1
-            melde_gebremst("sat_" + name,
-                           f"Satellit {name}: {fehlertext(err)}", 900)
+            melde_gebremst(schluessel, f"Satellit {name}: {fehlertext(err)}", 900)
         except Exception as err:  # noqa: BLE001
             fehler_folge += 1
-            melde_gebremst("sat_" + name, f"Satellit {name}: {fehlertext(err)}", 900)
-        if fehler_folge == 3:
-            melden(3, "Das Mikrofon %s ist seit mehreren Versuchen nicht erreichbar."
-                      % name, "sat_" + name)
+            melde_gebremst(schluessel, f"Satellit {name}: {fehlertext(err)}", 900)
+        if sat.seit and time.time() - sat.seit >= MELDE_FRIST_S:
+            fehler_folge = min(1, fehler_folge)     # die Verbindung stand: neue Stoerung
+            melden_frei(schluessel)
+        weg_seit = mikrofon_weg(name, schluessel, fehler_folge, weg_seit)
         if not _LAUF:
             break
         pause = min(300, 5 * max(1, fehler_folge))
@@ -8351,21 +8527,11 @@ async def esphome_betreuen(eintrag: dict, cfg: dict, holen_v) -> None:
     name = str(eintrag.get("name") or eintrag.get("host"))
     mikro = EsphomeMikrofon(eintrag)
     ESPHOME[name] = mikro
-    try:
-        from aioesphomeapi import APIClient
-    except ImportError:
-        mikro.letzte_meldung = "Paket aioesphomeapi fehlt."
-        melde_gebremst("esphome_fehlt",
-                       "Fuer ESPHome-Mikrofone fehlt das Paket aioesphomeapi. "
-                       "Die Wyoming-Satelliten laufen weiter. Nachinstallieren: "
-                       "venv/bin/pip install aioesphomeapi", 86400)
-        return
+    schluessel = sat_schluessel(eintrag)
     fehler_folge = 0
+    weg_seit = None
     while _LAUF:
-        klient = APIClient(str(eintrag.get("host") or ""),
-                          int(eintrag.get("port") or 6053),
-                          str(eintrag.get("passwort") or "") or None,
-                          noise_psk=str(eintrag.get("schluessel") or "") or None)
+        klient = None
         puffer: dict = {"rahmen": [], "laeuft": False, "ende": None, "bytes": 0}
         # Wird gesetzt, sobald die Bibliothek die Verbindung als beendet
         # meldet (on_stop von connect()). Bis 0.11.15 stand hier eine
@@ -8521,8 +8687,13 @@ async def esphome_betreuen(eintrag: dict, cfg: dict, holen_v) -> None:
                 return
             satz_starten(rahmen)
 
-        from aioesphomeapi import VoiceAssistantFeature as VF
         try:
+            from aioesphomeapi import APIClient
+            from aioesphomeapi import VoiceAssistantFeature as VF
+            klient = APIClient(str(eintrag.get("host") or ""),
+                               int(eintrag.get("port") or 6053),
+                               str(eintrag.get("passwort") or "") or None,
+                               noise_psk=str(eintrag.get("schluessel") or "") or None)
             await klient.connect(on_stop=bei_trennung, login=True)
             # In EINEM Zug: Geraeteangaben UND Entitaeten. Aus letzteren
             # kommt das Ansageformat des Media Players (Punkt 2).
@@ -8574,8 +8745,12 @@ async def esphome_betreuen(eintrag: dict, cfg: dict, holen_v) -> None:
                                             "Media Player - die Antwort kommt nur "
                                             "ueber Loxone.")
             # Gewartet wird auf die Trennung selbst; die Fuenf-Sekunden-
-            # Schranke ist nur dafuer da, _LAUF zu sehen.
+            # Schranke ist nur dafuer da, _LAUF und die Meldefrist zu sehen.
+            seit = time.monotonic()
             while _LAUF and esphome_verbunden(klient) and not getrennt.is_set():
+                if seit and time.monotonic() - seit >= MELDE_FRIST_S:
+                    seit = None
+                    melden_frei(schluessel)
                 try:
                     await asyncio.wait_for(getrennt.wait(), timeout=5.0)
                 except asyncio.TimeoutError:
@@ -8583,6 +8758,13 @@ async def esphome_betreuen(eintrag: dict, cfg: dict, holen_v) -> None:
             if _LAUF:
                 mikro.letzte_meldung = "Verbindung getrennt - sie wird neu aufgebaut."
                 _LOG.info("ESPHome-Mikrofon %s: Verbindung getrennt.", name)
+        except ImportError:
+            fehler_folge += 1
+            mikro.letzte_meldung = "Paket aioesphomeapi fehlt."
+            melde_gebremst("esphome_fehlt",
+                           "Fuer ESPHome-Mikrofone fehlt das Paket aioesphomeapi. "
+                           "Die Wyoming-Satelliten laufen weiter. Nachinstallieren: "
+                           "venv/bin/pip install aioesphomeapi", 86400)
         except Exception as err:  # noqa: BLE001
             fehler_folge += 1
             mikro.zustand = "getrennt"
@@ -8596,6 +8778,7 @@ async def esphome_betreuen(eintrag: dict, cfg: dict, holen_v) -> None:
                 await klient.disconnect()
             except Exception:  # noqa: BLE001
                 pass
+        weg_seit = mikrofon_weg(name, schluessel, fehler_folge, weg_seit)
         if not _LAUF:
             break
         pause = min(300, 5 * max(1, fehler_folge))
@@ -9047,7 +9230,7 @@ async def befehl_bearbeiten(cfg: dict, holen_v, b: dict) -> tuple:
     return 0, "Unbekannte Aktion: " + aktion, None
 
 
-_DIENSTSTAND: dict = {"ts": 0.0, "wert": (0, 0)}
+_DIENSTSTAND: dict = {"ts": 0.0, "wert": (0, 0), "weg_seit": None, "da_seit": None}
 
 
 def dienste_erreichbar(cfg: dict, hoechstens_alt: float = 30.0) -> tuple[int, int]:
@@ -9077,9 +9260,17 @@ def dienste_erreichbar(cfg: dict, hoechstens_alt: float = 30.0) -> tuple[int, in
             dienst_ergebnis(cfg, schluessel, False)
     _DIENSTSTAND["ts"] = jetzt
     _DIENSTSTAND["wert"] = (erreichbar, gepruef)
-    if gepruef and erreichbar < gepruef:
-        melden(3, "Von %d Sprachdiensten antworten nur %d. Die Sprachsteuerung "
-                  "kann so nicht arbeiten." % (gepruef, erreichbar), "dienste")
+    jetzig, andere = ("da_seit", "weg_seit") if erreichbar >= gepruef else ("weg_seit", "da_seit")
+    _DIENSTSTAND[andere] = None
+    if _DIENSTSTAND[jetzig] is None:
+        _DIENSTSTAND[jetzig] = jetzt
+    elif jetzig == "da_seit":
+        if jetzt - _DIENSTSTAND["da_seit"] >= MELDE_FRIST_S:
+            melden_frei("dienste")
+    elif dienste_melden(cfg, jetzt - _DIENSTSTAND["weg_seit"]):
+        text = "Von %d Sprachdiensten antworten nur %d. Die Sprachsteuerung kann so nicht arbeiten." % (gepruef, erreichbar)
+        melden(3, text, "dienste")
+        meld_nachholen("dienste", 1, text)
     return _DIENSTSTAND["wert"]
 
 
@@ -9390,6 +9581,7 @@ async def dienst() -> int:
         aufgaben.clear()
         SATELLITEN.clear()
         ESPHOME.clear()
+        sat_merker_umziehen(c)
         for eintrag in c.get("satelliten") or []:
             if not isinstance(eintrag, dict) or not eintrag.get("host"):
                 continue
@@ -9403,6 +9595,7 @@ async def dienst() -> int:
             _LOG.warning("Es ist kein Mikrofon eingetragen. Der Dienst laeuft trotzdem - "
                          "der Reiter Test kann Saetze auch ohne Mikrofon durchschicken.")
 
+    melden_fortsetzen()
     letzter_herzschlag = 0.0
     zustaende = asyncio.ensure_future(zustaende_aufgabe())
     while _LAUF:
@@ -9564,6 +9757,18 @@ def selbsttest() -> int:
     for gut, text in ms_tls.selbsttest():
         zeilen.append(("[OK]   " if gut else "[FEHL] ") + "Zertifikat: " + text)
         fehler += 0 if gut else 1
+
+    mikro = {"satelliten": [{"name": "Probe"}]}
+    lage = [dienste_melden({"satelliten": []}, 9999), dienste_melden({}, 9999), dienste_melden(mikro, 30), dienste_melden(mikro, MELDE_FRIST_S)]
+    with tempfile.TemporaryDirectory() as ordner:
+        probe = Path(ordner) / "gemeldet.json"
+        lage += [meldung_faellig("a", 24, 1e9, probe), meldung_faellig("a", 24, 1e9 + 86399, probe), meldung_faellig("b", 24, 1e9 + 1, probe),
+                 meldung_faellig("a", 24, 1e9 + 86400, probe), meldung_faellig("a", 24, 1e9 - 500000, probe),
+                 meldung_faellig("dienste", 24, 1e9, probe), meldung_faellig("dienste", 24, 1e9 + 864000, probe)]
+    gut = lage == [False, False, False, True, True, False, True, True, True, True, False]
+    fehler += 0 if gut else 1
+    zeilen.append(("[OK]   " if gut else "[FEHL] ") + "Meldungen: stumme Sprachdienste nur mit eingetragenem Mikrofon und erst nach "
+                  "%d s und je Ausfall einmal, andere Meldungen auch nach einem Neustart hoechstens einmal am Tag" % MELDE_FRIST_S)
 
     # Vorgabenliste: EINE Datei, und beide Seiten muessen sie finden.
     if not VORGABEN:

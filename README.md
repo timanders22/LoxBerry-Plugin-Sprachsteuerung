@@ -1,6 +1,6 @@
 # LoxBerry-Plugin: Sprachsteuerung lokal
 
-Version 0.12.28
+Version 0.12.29
 
 Eine **vollständig lokale Sprachsteuerung für Loxone**. Mikrofone verschiedener
 Hersteller, Spracherkennung, Deutung und gesprochene Antwort — alles auf dem
@@ -12,6 +12,19 @@ LoxBerry. Kein Konto, kein Anbieter, kein Home Assistant, kein Node-RED.
 > daraus machen, entscheidet sich erst bei Ihnen.
 
 ---
+
+## Neu in 0.12.29
+
+- **Meldung „Von 2 Sprachdiensten antworten nur 0“ berichtigt:** Sie kam täglich und nach jeder Aktualisierung auch dann, wenn noch gar kein Mikrofon eingetragen war. Jetzt meldet das Plugin stumme Sprachdienste wie der Healthcheck nur mit eingetragenem Mikrofon und erst, wenn sie fünf Minuten am Stück fehlen. Ein Neustart des LoxBerry löst damit keine Meldung mehr aus.
+- Ein Mikrofon gilt ebenso erst nach fünf Minuten ohne Verbindung als ausgefallen. Bisher reichten drei Versuche in rund 15 Sekunden, etwa während das WLAN nach einem Stromausfall noch anläuft.
+- Einzelne Abrisse, nach denen ein Mikrofon gleich wieder verbunden ist, werden nicht mehr über Tage zusammengezählt und lösen keine Meldung mehr aus. War ein Mikrofon nach einem gemeldeten Ausfall wenigstens fünf Minuten wieder verbunden und fällt es später erneut aus, wird auch dieser Ausfall gemeldet. Für die Sprachdienste gilt dasselbe.
+- **ESPHome-Mikrofone:** Fällt ein ESPHome-Mikrofon länger als fünf Minuten aus, kommt jetzt dieselbe Meldung wie bei den Wyoming-Mikrofonen, im Benachrichtigungsbereich und, wenn eingeschaltet, über SignalBot. Bisher nannte es nur der Healthcheck. Fehlt das Paket `aioesphomeapi`, wird das ebenso gemeldet; nach dem Nachinstallieren verbindet sich das Mikrofon ohne Neustart des Dienstes.
+- Fällt ein Mikrofon aus oder antworten die Sprachdienste nicht, kommt je Ausfall genau eine Meldung, gleich wie lange er dauert; bisher kam sie bei den Sprachdiensten täglich neu. Das gilt auch über Neustart und Aktualisierung hinweg und auch, wenn die Speicherkarte voll oder schreibgeschützt ist. Wer den Dienst im Plugin anhält und wieder startet, bekommt einen Ausfall, der noch besteht, noch einmal gemeldet. Dasselbe gilt für ein ausgefallenes Mikrofon, das umbenannt wird oder eine andere Adresse bekommt. Andere Fehler meldet das Plugin höchstens einmal am Tag.
+- **Ansagen und SignalBot:** Tritt dieselbe Störung bald nach ihrem Ende wieder ein und hält an, kommt die zweite Meldung, sobald die eingestellte Sperre („Dieselbe Meldung frühestens wieder nach“) vorbei ist; bisher blieb sie aus. Ist der MQTT-Broker gerade nicht erreichbar, geht die Meldung an SignalBot hinaus, sobald er wieder da ist; bisher ging sie verloren.
+- **Zwei Mikrofone mit demselben Namen:** Fallen beide aus, wird jetzt jedes gemeldet; bisher kam nur eine Meldung für beide.
+- Gleiche Namen vermischen außerdem Raum, Zone und Zustand der Mikrofone, auch in Loxone. Einen neuen Namen, den schon ein anderes Mikrofon trägt, nimmt das Plugin wie bisher nicht an; das gilt jetzt auch, wenn sich beide nur durch Leer- oder Sonderzeichen unterscheiden, etwa „Bad 1“ und „Bad_1“. Stehen gleiche Namen schon in der Konfiguration oder in einer Sicherung, lässt sich die Liste jetzt trotzdem speichern und zurückspielen, und der Reiter *Mikrofone* weist auf die gleichen Namen hin.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+- **LoxBerry-Benachrichtigung geht nicht mehr verloren:** Nimmt der Webserver des LoxBerry sie gerade nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin eine Stunde lang erneut, auch nach einem Neustart. Ist die Störung inzwischen vorbei, kommt keine verspätete Meldung mehr.
 
 ## Neu in 0.12.28
 
